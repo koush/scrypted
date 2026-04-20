@@ -223,7 +223,7 @@ class OnvifCamera extends RtspSmartCamera implements ObjectDetector, Intercom, V
     }
 
     showRtspUrlOverride() {
-        return false;
+        return this.storage.getItem('enableRtspUrlOverride') === 'true';
     }
 
     showRtspPortOverride() {
@@ -251,6 +251,14 @@ class OnvifCamera extends RtspSmartCamera implements ObjectDetector, Intercom, V
                 description: 'Disable the ONVIF event listener. Use on cameras whose firmware advertises but does not implement the events service (Optional Action Not Implemented faults).',
                 key: 'disableOnvifEvents',
                 value: (this.storage.getItem('disableOnvifEvents') === 'true').toString(),
+            },
+            {
+                subgroup: 'Advanced',
+                key: 'enableRtspUrlOverride',
+                title: 'RTSP URL Override',
+                description: 'Enable to manually specify RTSP stream URLs, overriding those discovered via ONVIF. Useful for routing streams through a relay proxy (e.g., go2rtc) when the camera has limited simultaneous TCP connection capacity.',
+                type: 'boolean',
+                value: this.storage.getItem('enableRtspUrlOverride') === 'true',
             },
             {
                 subgroup: 'Advanced',
