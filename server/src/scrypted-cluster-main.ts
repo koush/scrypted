@@ -12,6 +12,7 @@ import { computeClusterObjectHash } from './cluster/cluster-hash';
 import { getClusterLabels, getClusterWorkerWeight } from './cluster/cluster-labels';
 import { getScryptedClusterMode, InitializeCluster, setupCluster } from './cluster/cluster-setup';
 import type { ClusterObject } from './cluster/connect-rpc-object';
+import { removeIPv4EmbeddedIPv6 } from './ip';
 import { getScryptedFFmpegPath } from './plugin/ffmpeg-path';
 import { getPluginVolume, getScryptedVolume } from './plugin/plugin-volume';
 import { prepareZip } from './plugin/runtime/node-worker-common';
@@ -397,10 +398,12 @@ export function createClusterServer(mainFilename: string, scryptedRuntime: Scryp
 
                 peer.peerName = auth.id || `${socket.remoteAddress}`;
 
-                // the remote address may be ipv6 prefixed so use a fuzzy match.
-                // eg ::ffff:192.168.2.124
+                // the remote address may be ipv4 embedded in ipv6, eg ::ffff:192.168.2.124.
+                // normalize before comparing.
                 if (!process.env.SCRYPTED_DISABLE_CLUSTER_SERVER_TRUST) {
-                    if (auth.port !== socket.remotePort || !socket.remoteAddress!.endsWith(auth.address))
+                    if (!net.isIP(auth.address)
+                        || auth.port !== socket.remotePort
+                        || removeIPv4EmbeddedIPv6(socket.remoteAddress!) !== removeIPv4EmbeddedIPv6(auth.address))
                         throw new Error('cluster object address mismatch');
                 }
                 const challenge = await peer.getParam('challenge');
