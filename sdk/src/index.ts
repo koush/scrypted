@@ -215,14 +215,13 @@ try {
   let loaded = false;
   try {
     // todo: remove usage of process.env.SCRYPTED_SDK_MODULE, only existed in prerelease builds.
-    // import.meta is not a reliable way to detect es module support in webpack since webpack
-    // evaluates that to true at runtime.
+    // webpack marks any module that mentions import.meta as ESM, so detect an es module
+    // plugin by the absence of require instead. the server sets SCRYPTED_SDK_ES_MODULE
+    // when loading the plugin bundle as an es module.
     const esModule = process.env.SCRYPTED_SDK_ES_MODULE || process.env.SCRYPTED_SDK_MODULE;
     const cjsModule = process.env.SCRYPTED_SDK_CJS_MODULE || process.env.SCRYPTED_SDK_MODULE;
-    // @ts-expect-error
-    if (esModule && typeof import.meta !== 'undefined') {
-      // @ts-expect-error
-      const require = createRequire(import.meta.url);
+    if (esModule && typeof require === 'undefined') {
+      const require = createRequire(esModule);
       const sdkModule = require(esModule);
       Object.assign(sdk, sdkModule.getScryptedStatic());
       loaded = true;
