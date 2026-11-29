@@ -158,11 +158,6 @@ export class HikvisionCameraDoorbell extends HikvisionCamera implements Camera, 
         return this.storage.getItem('httpPort') || '80';
     }
 
-    // the doorbell api client only supports http.
-    override showHttpsSetting() {
-        return false;
-    }
-
     override async listenEvents() 
     {
         let motionTimeout: NodeJS.Timeout;

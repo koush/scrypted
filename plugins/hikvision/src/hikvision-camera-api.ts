@@ -13,7 +13,6 @@ import { ChannelResponse, ChannelsResponse, SupplementLightRoot } from './hikvis
 import { getDeviceInfo } from './probe';
 import { PtzPresetsRoot, TextOverlayRoot, VideoOverlayRoot } from './hikvision-overlay';
 import { sleep } from '@scrypted/common/src/sleep';
-import { formatBaseUrl } from './url';
 
 export const detectionMap = {
     human: 'person',
@@ -65,10 +64,8 @@ export class HikvisionCameraAPI implements HikvisionAPI {
     credential: AuthFetchCredentialState;
     deviceModel: Promise<string>;
     listenerPromise: Promise<Destroyable>;
-    baseUrl: string;
 
-    constructor(public ip: string, username: string, password: string, public console: Console, useHttps = false) {
-        this.baseUrl = formatBaseUrl(ip, useHttps);
+    constructor(public ip: string, username: string, password: string, public console: Console) {
         this.credential = {
             username,
             password,
@@ -89,7 +86,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
 
     async reboot() {
         const response = await this.request({
-            url: `${this.baseUrl}/ISAPI/System/reboot`,
+            url: `http://${this.ip}/ISAPI/System/reboot`,
             method: "PUT",
             responseType: 'text',
         });
@@ -98,12 +95,12 @@ export class HikvisionCameraAPI implements HikvisionAPI {
     }
 
     async getDeviceInfo() {
-        return getDeviceInfo(this.credential, this.baseUrl);
+        return getDeviceInfo(this.credential, this.ip);
     }
 
     async checkTwoWayAudio() {
         const response = await this.request({
-            url: `${this.baseUrl}/ISAPI/System/TwoWayAudio/channels`,
+            url: `http://${this.ip}/ISAPI/System/TwoWayAudio/channels`,
             responseType: 'text',
         });
 
@@ -133,7 +130,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
     }
 
     async jpegSnapshot(channel: string, timeout = 10000): Promise<Buffer> {
-        const url = `${this.baseUrl}/ISAPI/Streaming/channels/${getChannel(channel)}/picture?snapShotImageType=JPEG`
+        const url = `http://${this.ip}/ISAPI/Streaming/channels/${getChannel(channel)}/picture?snapShotImageType=JPEG`
 
         const response = await this.request({
             url: url,
@@ -145,7 +142,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
 
     async getVcaResource(channel: string) {
         const response = await this.request({
-            url: `${this.baseUrl}/ISAPI/System/Video/inputs/channels/${getChannel(channel)}/VCAResource`,
+            url: `http://${this.ip}/ISAPI/System/Video/inputs/channels/${getChannel(channel)}/VCAResource`,
             responseType: 'text',
         });
 
@@ -166,7 +163,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
         const response = await this.request({
             body: xml,
             method: 'PUT',
-            url: `${this.baseUrl}/ISAPI/System/Video/inputs/channels/${getChannel(channel)}/VCAResource`,
+            url: `http://${this.ip}/ISAPI/System/Video/inputs/channels/${getChannel(channel)}/VCAResource`,
             responseType: 'text',
             headers: {
                 'Content-Type': 'application/xml',
@@ -184,7 +181,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
         (events as any).destroy = () => { };
         // support multiple cameras listening to a single single stream 
         if (!this.listenerPromise) {
-            const url = `${this.baseUrl}/ISAPI/Event/notification/alertStream`;
+            const url = `http://${this.ip}/ISAPI/Event/notification/alertStream`;
 
 
             let lastSmartDetection: string;
@@ -290,7 +287,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
         const cameraChannel = `${camNumber}${channelNumber}`;
 
         const response = await this.request({
-            url: `${this.baseUrl}/ISAPI/Streaming/channels/${cameraChannel}`,
+            url: `http://${this.ip}/ISAPI/Streaming/channels/${cameraChannel}`,
             responseType: 'text',
         });
         const channel: ChannelResponse = await xml2js.parseStringPromise(response.body);
@@ -389,7 +386,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
 
         const putChannelsResponse = await this.request({
             method: 'PUT',
-            url: `${this.baseUrl}/ISAPI/Streaming/channels/${cameraChannel}`,
+            url: `http://${this.ip}/ISAPI/Streaming/channels/${cameraChannel}`,
             responseType: 'text',
             body: put,
             headers: {
@@ -399,7 +396,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
         this.console.log(putChannelsResponse.body);
 
         const capsResponse = await this.request({
-            url: `${this.baseUrl}/ISAPI/Streaming/channels/${cameraChannel}/capabilities`,
+            url: `http://${this.ip}/ISAPI/Streaming/channels/${cameraChannel}/capabilities`,
             responseType: 'text',
         });
         this.console.log(capsResponse.body);
@@ -431,7 +428,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
 
         try {
             const response = await this.request({
-                url: `${this.baseUrl}/ISAPI/Streaming/channels`,
+                url: `http://${this.ip}/ISAPI/Streaming/channels`,
                 responseType: 'text',
             });
             const xml = response.body;
@@ -466,7 +463,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
     async getOverlay() {
         const response = await this.request({
             method: 'GET',
-            url: `${this.baseUrl}/ISAPI/System/Video/inputs/channels/1/overlays`,
+            url: `http://${this.ip}/ISAPI/System/Video/inputs/channels/1/overlays`,
             responseType: 'text',
             headers: {
                 'Content-Type': 'application/xml',
@@ -480,7 +477,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
     async getOverlayText(overlayId: string) {
         const response = await this.request({
             method: 'GET',
-            url: `${this.baseUrl}//ISAPI/System/Video/inputs/channels/1/overlays/text/${overlayId}`,
+            url: `http://${this.ip}//ISAPI/System/Video/inputs/channels/1/overlays/text/${overlayId}`,
             responseType: 'text',
             headers: {
                 'Content-Type': 'application/xml',
@@ -497,7 +494,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
 
         await this.request({
             method: 'PUT',
-            url: `${this.baseUrl}//ISAPI/System/Video/inputs/channels/1/overlays/text/${overlayId}`,
+            url: `http://${this.ip}//ISAPI/System/Video/inputs/channels/1/overlays/text/${overlayId}`,
             responseType: 'text',
             headers: {
                 'Content-Type': 'application/xml',
@@ -509,7 +506,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
     async getSupplementLight(): Promise<{ json: SupplementLightRoot | any; xml: string }> {
         const response = await this.request({
             method: 'GET',
-            url: `${this.baseUrl}/ISAPI/Image/channels/1/supplementLight/capabilities`,
+            url: `http://${this.ip}/ISAPI/Image/channels/1/supplementLight/capabilities`,
             responseType: 'text',
             headers: {
                 'Content-Type': 'application/xml',
@@ -603,7 +600,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
         
         await this.request({
             method: 'PUT',
-            url: `${this.baseUrl}/ISAPI/Image/channels/1/supplementLight`,
+            url: `http://${this.ip}/ISAPI/Image/channels/1/supplementLight`,
             responseType: 'text',
             headers: {
                 'Content-Type': 'application/xml',
@@ -615,7 +612,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
     async getAlarmCapabilities(): Promise<{ json: any; xml: string }> {
         const response = await this.request({
             method: 'GET',
-            url: `${this.baseUrl}/ISAPI/System/IO/inputs`,
+            url: `http://${this.ip}/ISAPI/System/IO/inputs`,
             responseType: 'text',
             headers: {
                 'Content-Type': 'application/xml',
@@ -632,7 +629,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
     async getAlarm(port: string): Promise<{ json: any; xml: string }> {
         const response = await this.request({
             method: 'GET',
-            url: `${this.baseUrl}/ISAPI/Event/triggers/IO-${port}`,
+            url: `http://${this.ip}/ISAPI/Event/triggers/IO-${port}`,
             responseType: 'text',
             headers: {
                 'Content-Type': 'application/xml',
@@ -651,7 +648,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
 
         const response = await this.request({
             method: 'PUT',
-            url: `${this.baseUrl}/ISAPI/System/IO/inputs/1`,
+            url: `http://${this.ip}/ISAPI/System/IO/inputs/1`,
             responseType: 'text',
             headers: { 'Content-Type': 'application/xml' },
             body: data
@@ -672,7 +669,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
     async getPtzCapabilities(): Promise<{ json: PtzCapabilitiesRoot; xml: string }> {
         const response = await this.request({
             method: 'GET',
-            url: `${this.baseUrl}/ISAPI/PTZCtrl/channels/1/capabilities`,
+            url: `http://${this.ip}/ISAPI/PTZCtrl/channels/1/capabilities`,
             responseType: 'text',
             headers: {
                 'Content-Type': 'application/xml',
@@ -690,7 +687,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
         try {
             await this.request({
                 method: 'PUT',
-                url: `${this.baseUrl}/ISAPI/PTZCtrl/channels/1/presets/${presetId}/goto`,
+                url: `http://${this.ip}/ISAPI/PTZCtrl/channels/1/presets/${presetId}/goto`,
                 responseType: 'text',
                 headers: { 'Content-Type': 'application/xml' },
             });
@@ -724,7 +721,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
         try {
             await this.request({
                 method: 'PUT',
-                url: `${this.baseUrl}/ISAPI/PTZCtrl/channels/1/continuous`,
+                url: `http://${this.ip}/ISAPI/PTZCtrl/channels/1/continuous`,
                 responseType: 'text',
                 headers: { 'Content-Type': 'application/xml' },
                 body: startCommandData
@@ -734,7 +731,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
 
             await this.request({
                 method: 'PUT',
-                url: `${this.baseUrl}/ISAPI/PTZCtrl/channels/1/continuous`,
+                url: `http://${this.ip}/ISAPI/PTZCtrl/channels/1/continuous`,
                 responseType: 'text',
                 headers: { 'Content-Type': 'application/xml' },
                 body: endCommandData
@@ -747,7 +744,7 @@ export class HikvisionCameraAPI implements HikvisionAPI {
     async getPresets() {
         const response = await this.request({
             method: 'GET',
-            url: `${this.baseUrl}/ISAPI/PTZCtrl/channels/1/presets`,
+            url: `http://${this.ip}/ISAPI/PTZCtrl/channels/1/presets`,
             responseType: 'text',
             headers: {
                 'Content-Type': 'application/xml',
