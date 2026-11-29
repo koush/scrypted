@@ -4,3 +4,4 @@ venv
 .venv
 router
 homekit-scratchpad
+workspace
