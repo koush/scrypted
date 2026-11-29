@@ -1,17 +1,17 @@
 import { AuthFetchCredentialState, authHttpFetch } from '@scrypted/common/src/http-auth-fetch';
 import { checkStatus } from '../../../server/src/fetch';
 
-export async function getDeviceInfo(credential: AuthFetchCredentialState, baseUrl: string) {
+export async function getDeviceInfo(credential: AuthFetchCredentialState, address: string) {
     const response = await authHttpFetch({
         credential,
-        url: `${baseUrl}/ISAPI/System/deviceInfo`,
+        url: `http://${address}/ISAPI/System/deviceInfo`,
         checkStatusCode: false,
         responseType: 'text',
         rejectUnauthorized: false,
     });
 
     if (response.body.includes('notActivated'))
-        throw new Error(`Camera must be first be activated at ${baseUrl}.`);
+        throw new Error(`Camera must be first be activated at http://${address}.`);
 
     checkStatus(response.statusCode);
 

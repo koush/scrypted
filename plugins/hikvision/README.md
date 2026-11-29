@@ -17,13 +17,6 @@ The `Hikvision` option uses the camera's ISAPI two way audio endpoint, and is co
 
 Audio codecs other than G.711 (such as AAC) are not supported for Two Way Audio. The plugin will log `Unknown codec` and fall back to G.711ulaw, which results in no audio from the camera speaker.
 
-## HTTPS
-By default the plugin talks to the device over HTTP (port 80). Enable `Use HTTPS` (when adding the camera, or in its Advanced settings) to use HTTPS (port 443) for the device API, including snapshots, motion events, and `Hikvision` two way audio. RTSP streams are not affected.
-
-* The device certificate is not verified, so self-signed certificates work. The connection is encrypted, but the device's identity is not checked.
-* `HTTP Port Override` also applies to HTTPS. Clear it, or set it to the HTTPS port, when enabling HTTPS.
-* The Hikvision Doorbell plugin does not support this option.
-
 ## Codec Settings
 Configure optimal codec settings (as required by HomeKit) through Hikvision's configuration webpage or device interface (not Scrypted).
 
@@ -52,8 +45,8 @@ The Channel number is the hundreds digit and (sub-)stream is ones digit:
 
 # Troubleshooting
 ## General
-* Not receiving motion alerts in the device's Scrypted event log? Check all of the following: **(1)** device has a motion detection grid drawn and enabled, **(2)** user or group access permissions of account used for device **(3)** if the device only allows HTTPS, `Use HTTPS` is enabled in Scrypted, **(4)** `CGI` and `ISAPI` integration protocol/service on device is enabled, and **(5)** that the authentication method on the device is set to "digest". 
-* If `Use HTTPS` is enabled and the plugin cannot connect, check the HTTPS port and the device's TLS settings. As a test, enable HTTP on the device and turn `Use HTTPS` off.
+* Not receiving motion alerts in the device's Scrypted event log? Check all of the following: **(1)** device has a motion detection grid drawn and enabled, **(2)** user or group access permissions of account used for device **(3)** do not use self-signed certs for HTTPS on the device, **(4)** `CGI` and `ISAPI` integration protocol/service on device is enabled, and **(5)** that the authentication method on the device is set to "digest". 
+* If device has HTTPS enabled, try disabling HTTPS on the device to see if that resolves issue (do not use self-signed certs).
 * If device has enabled user lockout, max connections, concurrent requests, etc., try disabling and/or increasing to max allowed for troubleshooting.
 * Does your account (`Username`) have proper user and/or group permissions?  Try granting all permissions for testing. 
 * Screenshots not working?  Check that **(1)** `CGI` protocol is enabled in device settings (may be located at Network->Advanced Settings->Integration Protocol) and **(2)** lower Snapshot resolution with an `Override Snapshot URL` (above) to request a lower resolution snapshot (i.e. 720p or lower).

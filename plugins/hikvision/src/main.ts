@@ -12,7 +12,6 @@ import { autoconfigureSettings, hikvisionAutoConfigureSettings } from "./hikvisi
 import { detectionMap, HikvisionCameraAPI, HikvisionCameraEvent } from "./hikvision-camera-api";
 import { HikvisionSupplementalLight } from "./supplemental-light";
 import { HikvisionAlarmSwitch } from "./alarm-switch";
-import { formatBaseUrl, formatHttpAddress } from "./url";
 
 const rtspChannelSetting: Setting = {
     subgroup: 'Advanced',
@@ -20,14 +19,6 @@ const rtspChannelSetting: Setting = {
     title: 'Channel Number',
     description: "Optional: The channel number to use for snapshots. E.g., 101, 201, etc. The camera portion, e.g., 1, 2, etc, will be used to construct the RTSP stream.",
     placeholder: '101',
-};
-
-const useHttpsSetting: Setting = {
-    subgroup: 'Advanced',
-    key: 'useHttps',
-    title: 'Use HTTPS',
-    description: 'Connect to the camera API over HTTPS (default port 443). The camera certificate is not verified, so self-signed certificates are accepted. RTSP streams are not affected.',
-    type: 'boolean',
 };
 
 const { mediaManager } = sdk;
@@ -108,9 +99,7 @@ export class HikvisionCamera extends RtspSmartCamera implements Camera, Intercom
         const ip = this.storage.getItem('ip');
         if (!ip)
             return;
-        const useHttps = this.useHttps();
-        // the plain http management url does not include the port override.
-        const managementUrl = formatBaseUrl(useHttps ? this.getHttpAddress() : ip, useHttps);
+        const managementUrl = `http://${ip}`;
         const info: DeviceInformation = {
             ...this.info,
             managementUrl,
@@ -135,7 +124,7 @@ export class HikvisionCamera extends RtspSmartCamera implements Camera, Intercom
 
     async listenEvents() {
         let motionTimeout: NodeJS.Timeout;
-        const api = (this.provider as HikvisionProvider).createSharedClient(this.getHttpAddress(), this.getUsername(), this.getPassword(), this.useHttps());
+        const api = (this.provider as HikvisionProvider).createSharedClient(this.getHttpAddress(), this.getUsername(), this.getPassword());
         const events = await api.listenEvents();
 
         let ignoreCameraNumber: boolean;
@@ -293,7 +282,7 @@ export class HikvisionCamera extends RtspSmartCamera implements Camera, Intercom
     }
 
     createClient(): HikvisionAPI {
-        return new HikvisionCameraAPI(this.getHttpAddress(), this.getUsername(), this.getPassword(), this.console, this.useHttps());
+        return new HikvisionCameraAPI(this.getHttpAddress(), this.getUsername(), this.getPassword(), this.console);
     }
 
     getClient() {
@@ -330,38 +319,10 @@ export class HikvisionCamera extends RtspSmartCamera implements Camera, Intercom
             value: this.storage.getItem('rtspChannel'),
         };
 
-        const httpsSettings: Setting[] = this.showHttpsSetting()
-            ? [{ ...useHttpsSetting, value: this.useHttps() }]
-            : [];
-
         return [
             rtspSetting,
             ...await super.getUrlSettings(),
-            ...httpsSettings,
         ]
-    }
-
-    showHttpsSetting() {
-        return true;
-    }
-
-    useHttps() {
-        return this.storage.getItem('useHttps') === 'true';
-    }
-
-    getHttpAddress() {
-        return formatHttpAddress(this.getIPAddress(), this.storage.getItem('httpPort'), this.useHttps());
-    }
-
-    getHttpBaseUrl() {
-        return formatBaseUrl(this.getHttpAddress(), this.useHttps());
-    }
-
-    getHttpPortOverrideSettings() {
-        return super.getHttpPortOverrideSettings().map(setting => ({
-            ...setting,
-            placeholder: this.useHttps() ? '443' : '80',
-        }));
     }
 
     getRtspChannel() {
@@ -742,7 +703,7 @@ export class HikvisionCamera extends RtspSmartCamera implements Camera, Intercom
         let format: string;
 
         try {
-            const parameters = `${this.getHttpBaseUrl()}/ISAPI/System/TwoWayAudio/channels`;
+            const parameters = `http://${this.getHttpAddress()}/ISAPI/System/TwoWayAudio/channels`;
             const { body } = await this.getClient().request({
                 url: parameters,
                 responseType: 'text',
@@ -783,7 +744,7 @@ export class HikvisionCamera extends RtspSmartCamera implements Camera, Intercom
         const ffmpegInput = JSON.parse(buffer.toString()) as FFmpegInput;
 
         const passthrough = new PassThrough();
-        const open = `${this.getHttpBaseUrl()}/ISAPI/System/TwoWayAudio/channels/${channel}/open`;
+        const open = `http://${this.getHttpAddress()}/ISAPI/System/TwoWayAudio/channels/${channel}/open`;
         const { body } = await this.getClient().request({
             url: open,
             responseType: 'text',
@@ -791,7 +752,7 @@ export class HikvisionCamera extends RtspSmartCamera implements Camera, Intercom
         });
         this.console.log('two way audio opened', body);
 
-        const url = `${this.getHttpBaseUrl()}/ISAPI/System/TwoWayAudio/channels/${channel}/audioData`;
+        const url = `http://${this.getHttpAddress()}/ISAPI/System/TwoWayAudio/channels/${channel}/audioData`;
         this.console.log('posting audio data to', url);
 
         const put = this.getClient().request({
@@ -856,7 +817,7 @@ export class HikvisionCamera extends RtspSmartCamera implements Camera, Intercom
 
         const client = this.getClient();
         await client.request({
-            url: `${this.getHttpBaseUrl()}/ISAPI/System/TwoWayAudio/channels/${this.getRtspChannel() || '1'}/close`,
+            url: `http://${this.getHttpAddress()}/ISAPI/System/TwoWayAudio/channels/${this.getRtspChannel() || '1'}/close`,
             method: 'PUT',
         });
     }
@@ -884,15 +845,15 @@ class HikvisionProvider extends RtspProvider {
         ];
     }
 
-    createSharedClient(address: string, username: string, password: string, useHttps: boolean) {
+    createSharedClient(address: string, username: string, password: string) {
         if (!this.clients)
             this.clients = new Map();
 
-        const key = `${formatBaseUrl(address, useHttps)}#${username}#${password}`;
+        const key = `${address}#${username}#${password}`;
         const check = this.clients.get(key);
         if (check)
             return check;
-        const client = new HikvisionCameraAPI(address, username, password, this.console, useHttps);
+        const client = new HikvisionCameraAPI(address, username, password, this.console);
         this.clients.set(key, client);
         return client;
     }
@@ -902,14 +863,13 @@ class HikvisionProvider extends RtspProvider {
     }
 
     async createDevice(settings: DeviceCreatorSettings, nativeId?: string): Promise<string> {
-        const useHttps = settings.useHttps?.toString() === 'true';
-        const httpAddress = formatHttpAddress(settings.ip?.toString(), settings.httpPort?.toString(), useHttps);
+        const httpAddress = `${settings.ip}:${settings.httpPort || 80}`;
         let info: DeviceInformation = {};
 
         const username = settings.username?.toString();
         const password = settings.password?.toString();
 
-        const api = new HikvisionCameraAPI(httpAddress, username, password, this.console, useHttps);
+        const api = new HikvisionCameraAPI(httpAddress, username, password, this.console);
 
         if (settings.autoconfigure) {
             const cameraNumber = (settings.rtspChannel as string)?.substring(0, 1) || '1';
@@ -949,8 +909,6 @@ class HikvisionProvider extends RtspProvider {
 
         const device = await this.getDevice(nativeId) as HikvisionCamera;
         device.info = info;
-        if (useHttps)
-            device.putSetting('useHttps', 'true');
         device.putSetting('username', username);
         device.putSetting('password', password);
         if (settings.rtspChannel)
@@ -980,12 +938,11 @@ class HikvisionProvider extends RtspProvider {
                 placeholder: '192.168.2.222',
             },
             rtspChannelSetting,
-            useHttpsSetting,
             {
                 subgroup: 'Advanced',
                 key: 'httpPort',
                 title: 'HTTP Port',
-                description: 'Optional: Override the HTTP Port from the default value of 80, or 443 when using HTTPS.',
+                description: 'Optional: Override the HTTP Port from the default value of 80.',
                 placeholder: '80',
             },
             automaticallyConfigureSettings,
