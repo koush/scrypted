@@ -216,11 +216,13 @@ try {
   try {
     // todo: remove usage of process.env.SCRYPTED_SDK_MODULE, only existed in prerelease builds.
     // webpack marks any module that mentions import.meta as ESM, so detect an es module
-    // plugin by the absence of require instead. the server sets SCRYPTED_SDK_ES_MODULE
-    // when loading the plugin bundle as an es module.
-    const esModule = process.env.SCRYPTED_SDK_ES_MODULE || process.env.SCRYPTED_SDK_MODULE;
+    // plugin by SCRYPTED_SDK_ES_MODULE (set by the server when it imports the bundle),
+    // falling back to the absence of require since es module bundles may define require
+    // for commonjs interop.
+    const esModuleEnv = process.env.SCRYPTED_SDK_ES_MODULE;
+    const esModule = esModuleEnv || process.env.SCRYPTED_SDK_MODULE;
     const cjsModule = process.env.SCRYPTED_SDK_CJS_MODULE || process.env.SCRYPTED_SDK_MODULE;
-    if (esModule && typeof require === 'undefined') {
+    if (esModule && (esModuleEnv || typeof require === 'undefined')) {
       const require = createRequire(esModule);
       const sdkModule = require(esModule);
       Object.assign(sdk, sdkModule.getScryptedStatic());

@@ -28,9 +28,30 @@ function replaceCreateRequire() {
     };
 }
 
+// optional dependencies are installed by the server at runtime and resolved
+// through require/NODE_PATH. esm output cannot resolve them with a bare import,
+// so route them through require in the banner shim below.
+function optionalDependencyShims() {
+    const isOptionalDependency = (id) => optionalDependencies.some(dep => id === dep || id.startsWith(dep + '/'));
+    return {
+        name: 'optional-dependency-shims',
+        resolveId(source) {
+            if (isOptionalDependency(source))
+                return source;
+        },
+        load(id) {
+            if (isOptionalDependency(id))
+                return `const m = require(${JSON.stringify(id)});
+export default m && m.__esModule ? m.default : m;`;
+        },
+    };
+}
+
 const cwd = process.cwd();
 const packageJson = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json').toString()));
-const external = Object.keys(packageJson.optionalDependencies || {});
+const optionalDependencies = Object.keys(packageJson.optionalDependencies || {});
+const isEsm = packageJson.type === 'module';
+const external = isEsm ? [] : optionalDependencies.slice();
 const tsconfig = JSON.parse(fs.readFileSync(path.join(cwd, 'tsconfig.json').toString()));
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -89,13 +110,19 @@ const config = defineConfig(
             // no harm having this for commonjs since this is the same path server uses.
             banner: (entry) => {
                 return `//# sourceURL=/plugin/${entry.name}.js
-                `
+${isEsm ? `
+import { createRequire as __scryptedCreateRequire } from 'node:module';
+// residual require calls from bundled commonjs dependencies, and the optional
+// dependency shims, resolve from here through the server's NODE_PATH.
+globalThis.require = __scryptedCreateRequire(import.meta.url);
+` : ''}`
             },
         },
         external,
 
         plugins: [
             replaceCreateRequire(),
+            isEsm && optionalDependencyShims(),
             // use this to inject sdk init.
             virtual({
                 [`${entry.filename.slice(0, -3)}.nodejs.ts`]:

@@ -1131,7 +1131,7 @@ class TamperState(TypedDict):
     pass
 
 
-TYPES_VERSION = "0.5.58"
+TYPES_VERSION = "0.5.59"
 
 
 class AirPurifier:
