@@ -53,22 +53,26 @@ export class User extends ScryptedDeviceBase implements Settings, ScryptedUser {
         const self = sdk.deviceManager.getDeviceState(this.nativeId);
 
         const acls: ScryptedDeviceAccessControl[] = [];
-        if (sdk.systemManager.getDeviceByName('@scrypted/webrtc')) {
+        // Expose converter metadata for MediaManager discovery without granting direct RPC methods.c
+        const converterAccess = (id: string): ScryptedDeviceAccessControl => ({
+            ...addAccessControlsForInterface(id, ScryptedInterface.MediaConverter, ScryptedInterface.BufferConverter),
+            methods: [],
+        });
+        const webrtc = sdk.systemManager.getDeviceByName('@scrypted/webrtc');
+        if (webrtc) {
             acls.push(
-                addAccessControlsForInterface(sdk.systemManager.getDeviceByName('@scrypted/webrtc').id,
+                converterAccess(webrtc.id),
+                addAccessControlsForInterface(webrtc.id,
                     ScryptedInterface.ScryptedDevice,
-                    ScryptedInterface.MediaConverter,
-                    ScryptedInterface.BufferConverter,
                     ScryptedInterface.EngineIOHandler)
             )
         }
 
-        if (sdk.systemManager.getDeviceByName('@scrypted/snapshot')) {
+        const snapshot = sdk.systemManager.getDeviceByName('@scrypted/snapshot');
+        if (snapshot) {
             acls.push(
-                addAccessControlsForInterface(sdk.systemManager.getDeviceByName('@scrypted/snapshot').id,
-                    ScryptedInterface.ScryptedDevice,
-                    ScryptedInterface.MediaConverter,
-                    ScryptedInterface.BufferConverter)
+                converterAccess(snapshot.id),
+                addAccessControlsForInterface(snapshot.id, ScryptedInterface.ScryptedDevice)
             )
         }
 
