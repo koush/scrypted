@@ -189,7 +189,7 @@ export async function* handleFragmentsRequests(streamId: number, device: Scrypte
         if (noAudio) {
             console.log(device.name, 'adding dummy audio track');
             const silence = path.resolve(process.env.SCRYPTED_PLUGIN_VOLUME, 'zip/unzipped/fs/silence.mp4');
-            inputArguments.push('-stream_loop', '-1', '-i', silence);
+            inputArguments.push('-re', '-stream_loop', '-1', '-i', silence);
         }
 
         let audioArgs: string[];
