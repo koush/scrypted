@@ -550,7 +550,6 @@ class WebRTCTrack implements RTCOutputMediaObjectTrack, RTCInputMediaObjectTrack
 
         const f = await createTrackForwarder(this.video, this.audio);
         this.attachForwarder(f);
-        waitClosed(this.connectionManagement.pc).finally(() => f.kill());
         this.removed.promise.finally(() => f.kill());
     }
 
@@ -567,8 +566,12 @@ class WebRTCTrack implements RTCOutputMediaObjectTrack, RTCInputMediaObjectTrack
         this.connectionManagement.activeTracks.delete(this);
         this.video.stop();
         this.audio.stop();
-        this.connectionManagement.pc.removeTrack(this.video.sender);
-        this.connectionManagement.pc.removeTrack(this.audio.sender);
+        // the connection may close its tracks after the peer connection has been closed,
+        // where removeTrack throws. the peer connection has already stopped the transceivers.
+        if (!this.connectionManagement.closed) {
+            this.connectionManagement.pc.removeTrack(this.video.sender);
+            this.connectionManagement.pc.removeTrack(this.audio.sender);
+        }
     }
 
     async stop(): Promise<void> {
@@ -625,6 +628,10 @@ export class WebRTCConnectionManagement implements RTCConnectionManagement {
             this.closed = true;
             this.sframeReceiveKeys.clear();
             this.sframeAudioReceiver.clear();
+            for (const track of this.activeTracks) {
+                track.cleanup(false);
+            }
+            this.activeTracks.clear();
         });
         waitConnected(this.pc)
             .then(() => logIsLocalIceTransport(this.console, this.pc)).catch(() => { });
@@ -773,7 +780,6 @@ export class WebRTCConnectionManagement implements RTCConnectionManagement {
                 this.console.log('done waiting ice connected');
                 const f = await createTrackForwarder(videoTransceiver, audioTransceiver);
                 ret.attachForwarder(f);
-                waitClosed(this.pc).finally(() => f?.kill());
                 ret.removed.promise.finally(() => f?.kill());
             }
             catch (e) {
