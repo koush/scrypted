@@ -759,12 +759,14 @@ export class WebRTCConnectionManagement implements RTCConnectionManagement {
             direction: videoDirection,
         });
 
-        videoTransceiver.mid = options?.videoMid;
+        if (options?.videoMid)
+            videoTransceiver.mid = options.videoMid;
 
         const audioTransceiver = this.pc.addTransceiver(atrack, {
             direction: audioDirection,
         });
-        audioTransceiver.mid = options?.audioMid;
+        if (options?.audioMid)
+            audioTransceiver.mid = options.audioMid;
 
         const ret = new WebRTCTrack(this, videoTransceiver, audioTransceiver, intercom);
 
