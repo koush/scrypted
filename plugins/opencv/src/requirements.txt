@@ -1,3 +1,5 @@
 imutils>=0.5.0
 opencv-python-headless==4.10.0.84
-Pillow==10.3.0
+# Pillow 13 requires python 3.11+
+Pillow==13.0.0; python_version >= '3.11'
+Pillow==12.3.0; python_version < '3.11'
