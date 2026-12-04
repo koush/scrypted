@@ -5,7 +5,8 @@
         "target": "esnext",
         "resolveJsonModule": true,
         "esModuleInterop": true,
-        "sourceMap": true
+        "sourceMap": true,
+        "strict": false
     },
     "include": [
         "src/**/*"
