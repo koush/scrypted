@@ -46,8 +46,8 @@ export abstract class MediaManagerBase implements MediaManager {
         this.#untrustedTypes.add(ScryptedMimeTypes.FFmpegInput);
         this.#untrustedTypes.add(ScryptedMimeTypes.FFmpegTranscodeStream);
         this.#untrustedTypes.add(ScryptedMimeTypes.Url);
-        this.#untrustedTypes.add(ScryptedMimeTypes.LocalUrl);
-        this.#untrustedTypes.add(ScryptedMimeTypes.InsecureLocalUrl);
+        // this.#untrustedTypes.add(ScryptedMimeTypes.LocalUrl);
+        // this.#untrustedTypes.add(ScryptedMimeTypes.InsecureLocalUrl);
         this.#untrustedTypes.add(ScryptedMimeTypes.MediaStreamUrl);
     }
 

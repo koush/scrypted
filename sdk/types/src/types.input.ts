@@ -2690,7 +2690,6 @@ export enum ScryptedMimeTypes {
 
   MediaStreamUrl = 'text/x-media-url',
   MediaObject = 'x-scrypted/x-scrypted-media-object',
-  RequestMediaObject = 'x-scrypted/x-scrypted-request-media-object',
   RequestMediaStream = 'x-scrypted/x-scrypted-request-stream',
   MediaStreamFeedback = 'x-scrypted/x-media-stream-feedback',
 
@@ -2704,7 +2703,6 @@ export enum ScryptedMimeTypes {
   Image = 'x-scrypted/x-scrypted-image',
 }
 
-export type RequestMediaObject = () => Promise<MediaObject>;
 export type RequestMediaStream = (options?: RequestMediaStreamOptions) => Promise<MediaObject>;
 
 export interface FFmpegTranscode {

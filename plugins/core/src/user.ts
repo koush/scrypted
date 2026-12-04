@@ -53,29 +53,6 @@ export class User extends ScryptedDeviceBase implements Settings, ScryptedUser {
         const self = sdk.deviceManager.getDeviceState(this.nativeId);
 
         const acls: ScryptedDeviceAccessControl[] = [];
-        // Expose converter metadata for MediaManager discovery without granting direct RPC methods.c
-        const converterAccess = (id: string): ScryptedDeviceAccessControl => ({
-            ...addAccessControlsForInterface(id, ScryptedInterface.MediaConverter, ScryptedInterface.BufferConverter),
-            methods: [],
-        });
-        const webrtc = sdk.systemManager.getDeviceByName('@scrypted/webrtc');
-        if (webrtc) {
-            acls.push(
-                converterAccess(webrtc.id),
-                addAccessControlsForInterface(webrtc.id,
-                    ScryptedInterface.ScryptedDevice,
-                    ScryptedInterface.EngineIOHandler)
-            )
-        }
-
-        const snapshot = sdk.systemManager.getDeviceByName('@scrypted/snapshot');
-        if (snapshot) {
-            acls.push(
-                converterAccess(snapshot.id),
-                addAccessControlsForInterface(snapshot.id, ScryptedInterface.ScryptedDevice)
-            )
-        }
-
         const ret: ScryptedUserAccessControl = {
             devicesAccessControls: [
                 ...this.storageSettings.values.defaultAccess

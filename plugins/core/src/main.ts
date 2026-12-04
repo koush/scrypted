@@ -124,7 +124,7 @@ class ScryptedCore extends ScryptedDeviceBase implements HttpRequestHandler, Dev
                 {
                     name: 'Media Core',
                     nativeId: 'mediacore',
-                    interfaces: [ScryptedInterface.DeviceProvider, ScryptedInterface.BufferConverter, ScryptedInterface.HttpRequestHandler],
+                    interfaces: [ScryptedInterface.DeviceProvider],
                     type: ScryptedDeviceType.Internal,
                 },
             );

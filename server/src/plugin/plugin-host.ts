@@ -491,9 +491,7 @@ export class PluginHost {
 
         // wrap the host api with a connection specific api that can be torn down on disconnect
         const pluginDeviceId = this.scrypted.findPluginDevice(this.pluginId)!._id;
-        const getSystemState = accessControls
-            ? () => getAccessControlSystemState(accessControls, () => this.scrypted.stateManager.getSystemState())
-            : () => this.scrypted.stateManager.getSystemState();
+        const getSystemState = () => this.scrypted.stateManager.getSystemState();
         const mediaManager = new MediaManagerHostImpl(
             pluginDeviceId,
             getSystemState,

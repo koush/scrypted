@@ -6,6 +6,7 @@
         "moduleResolution": "bundler",
         "esModuleInterop": true,
         "sourceMap": true,
+        "strict": false,
         "lib": [
             "ES2022",
             "DOM",
