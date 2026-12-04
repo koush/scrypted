@@ -1121,7 +1121,7 @@ class ChatCompletionMessageParam(TypedDict):
 
 
 class MediaConverterTypes(TypedDict):
-    """[fromMimeType, toMimeType, trusted?] If trusted is true, a trusted MediaObject is required to use this converter. Trusted MediaObjects can only be created by a plugin, or potentially admin, though behavior is not guaranteed here. The conversion path will be chosen whether or not the MediaObject is trusted, but will throw if the MediaObject is untrusted."""
+    """[fromMimeType, toMimeType, requireTrusted] If requireTrusted is true, a trusted MediaObject is required to use this converter. Trusted MediaObjects can only be created by a plugin, or potentially admin, though behavior is not guaranteed here. The conversion path will be chosen whether or not the MediaObject is trusted, but will throw if the MediaObject is untrusted."""
 
     pass
 
@@ -1131,7 +1131,7 @@ class TamperState(TypedDict):
     pass
 
 
-TYPES_VERSION = "0.5.60"
+TYPES_VERSION = "0.5.62"
 
 
 class AirPurifier:
