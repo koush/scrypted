@@ -7,7 +7,9 @@ onnxruntime; 'darwin' in sys_platform or platform_machine == 'aarch64'
 # nightly?
 # ort-nightly-gpu==1.17.3.dev20240409002
 
-Pillow==10.3.0
+# Pillow 13 requires python 3.11+
+Pillow==13.0.0; python_version >= '3.11'
+Pillow==12.3.0; python_version < '3.11'
 opencv-python-headless==4.10.0.84
 
-transformers==5.2.0
+transformers==5.10.4
