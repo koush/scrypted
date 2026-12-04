@@ -1,4 +1,4 @@
-import { AmbientLightSensor, AudioSensor, BinarySensor, FloodSensor, HumiditySensor, MotionSensor, OccupancySensor, PM10Sensor, PM25Sensor, AirQualitySensor, ScryptedDevice, ScryptedDeviceType, ScryptedInterface, Thermometer, VOCSensor, NOXSensor, AirQuality, EntrySensor, TamperSensor, CO2Sensor, SmokeSensor, CarbonMonoxideSensor } from '@scrypted/sdk';
+import { AmbientLightSensor, AudioSensor, BinarySensor, FloodSensor, HumiditySensor, MotionSensor, OccupancySensor, PM10Sensor, PM25Sensor, AirQualitySensor, ScryptedDevice, ScryptedDeviceType, ScryptedInterface, Thermometer, VOCSensor, NOXSensor, AirQuality, EntrySensor, TamperSensor, CO2Sensor, Sensors } from '@scrypted/sdk';
 import { addSupportedType, bindCharacteristic, DummyDevice,  } from '../common';
 import { Characteristic, Service } from '../hap';
 import { makeAccessory } from './common';
@@ -31,8 +31,6 @@ const supportedSensors: string[] = [
     ScryptedInterface.Thermometer,
     ScryptedInterface.HumiditySensor,
     ScryptedInterface.FloodSensor,
-    ScryptedInterface.SmokeSensor,
-    ScryptedInterface.CarbonMonoxideSensor,
     ScryptedInterface.AirQualitySensor,
     ScryptedInterface.PM10Sensor,
     ScryptedInterface.PM25Sensor,
@@ -40,7 +38,13 @@ const supportedSensors: string[] = [
     ScryptedInterface.NOXSensor,
     ScryptedInterface.EntrySensor,
     ScryptedInterface.CO2Sensor,
+    ScryptedInterface.Sensors,
 ];
+
+// standard keys in Sensors.sensors that map to HomeKit services. value is 1 when the alarm is active.
+const SmokeSensorKey = 'smoke';
+const CarbonMonoxideSensorKey = 'co';
+const homekitSensorKeys = [SmokeSensorKey, CarbonMonoxideSensorKey];
 
 addSupportedType({
     type: ScryptedDeviceType.Sensor,
@@ -51,7 +55,16 @@ addSupportedType({
         }
         return false;
     },
-    getAccessory: async (device: ScryptedDevice & OccupancySensor & AmbientLightSensor & AmbientLightSensor & AudioSensor & BinarySensor & MotionSensor & Thermometer & HumiditySensor & FloodSensor & SmokeSensor & CarbonMonoxideSensor & AirQualitySensor & PM10Sensor & PM25Sensor & VOCSensor & NOXSensor & EntrySensor & TamperSensor & CO2Sensor, homekitPlugin: HomeKitPlugin) => {
+    getAccessory: async (device: ScryptedDevice & OccupancySensor & AmbientLightSensor & AmbientLightSensor & AudioSensor & BinarySensor & MotionSensor & Thermometer & HumiditySensor & FloodSensor & Sensors & AirQualitySensor & PM10Sensor & PM25Sensor & VOCSensor & NOXSensor & EntrySensor & TamperSensor & CO2Sensor, homekitPlugin: HomeKitPlugin) => {
+        // a device that only implements Sensors, with none of the keys HomeKit understands,
+        // would otherwise become an empty accessory.
+        const supported = device.interfaces.filter(iface => supportedSensors.includes(iface));
+        if (supported.length === 1 && supported[0] === ScryptedInterface.Sensors
+            && !homekitSensorKeys.some(key => device.sensors?.[key])) {
+            homekitPlugin.console.warn(`${device.name} has no sensors supported by HomeKit.`);
+            return;
+        }
+
         const accessory = makeAccessory(device, homekitPlugin);
 
         if (device.interfaces.includes(ScryptedInterface.EntrySensor)) {
@@ -116,18 +129,20 @@ addSupportedType({
                 () => !!device.flooded);
         }
 
-        if (device.interfaces.includes(ScryptedInterface.SmokeSensor)) {
-            const service = accessory.addService(Service.SmokeSensor, device.name);
-            setServiceName(service, `${device.name} Smoke`);
-            bindCharacteristic(device, ScryptedInterface.SmokeSensor, service, Characteristic.SmokeDetected,
-                () => !!device.smokeDetected);
-        }
+        if (device.interfaces.includes(ScryptedInterface.Sensors)) {
+            if (device.sensors?.[SmokeSensorKey]) {
+                const service = accessory.addService(Service.SmokeSensor, device.name);
+                setServiceName(service, `${device.name} Smoke`);
+                bindCharacteristic(device, ScryptedInterface.Sensors, service, Characteristic.SmokeDetected,
+                    () => !!device.sensors?.[SmokeSensorKey]?.value);
+            }
 
-        if (device.interfaces.includes(ScryptedInterface.CarbonMonoxideSensor)) {
-            const service = accessory.addService(Service.CarbonMonoxideSensor, device.name);
-            setServiceName(service, `${device.name} Carbon Monoxide`);
-            bindCharacteristic(device, ScryptedInterface.CarbonMonoxideSensor, service, Characteristic.CarbonMonoxideDetected,
-                () => !!device.carbonMonoxideDetected);
+            if (device.sensors?.[CarbonMonoxideSensorKey]) {
+                const service = accessory.addService(Service.CarbonMonoxideSensor, device.name);
+                setServiceName(service, `${device.name} Carbon Monoxide`);
+                bindCharacteristic(device, ScryptedInterface.Sensors, service, Characteristic.CarbonMonoxideDetected,
+                    () => !!device.sensors?.[CarbonMonoxideSensorKey]?.value);
+            }
         }
 
         if (device.interfaces.includes(ScryptedInterface.AirQualitySensor)) {

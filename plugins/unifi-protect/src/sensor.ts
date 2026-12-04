@@ -1,4 +1,4 @@
-import { AudioSensor, BinarySensor, CarbonMonoxideSensor, HumiditySensor, MotionSensor, ScryptedDeviceBase, ScryptedInterface, SmokeSensor, TemperatureUnit, Thermometer } from "@scrypted/sdk";
+import { AudioSensor, BinarySensor, HumiditySensor, MotionSensor, ScryptedDeviceBase, Sensor, Sensors, TemperatureUnit, Thermometer } from "@scrypted/sdk";
 import { UnifiProtect } from "./main";
 import { UnifiMotionDevice, debounceMotionDetected } from "./camera-sensors";
 import { ProtectSensorConfig } from "./unifi-protect";
@@ -20,17 +20,7 @@ export function isSmokeDetector(sensor: Readonly<ProtectSensorConfig>) {
     return sensor.marketName === 'USL Smoke' || !!sensor.type?.startsWith('USL-Smoke-');
 }
 
-export function getSmokeDetectorInterfaces(sensor: Readonly<ProtectSensorConfig>) {
-    const alarmTypes = (sensor as ProtectSmokeDetectorConfig).featureFlags?.alarmTypes || [];
-    const interfaces: ScryptedInterface[] = [];
-    if (alarmTypes.includes('smoke'))
-        interfaces.push(ScryptedInterface.SmokeSensor);
-    if (alarmTypes.includes('CO'))
-        interfaces.push(ScryptedInterface.CarbonMonoxideSensor);
-    return interfaces;
-}
-
-export class UnifiSensor extends ScryptedDeviceBase implements Thermometer, HumiditySensor, AudioSensor, BinarySensor, MotionSensor, SmokeSensor, CarbonMonoxideSensor, UnifiMotionDevice {
+export class UnifiSensor extends ScryptedDeviceBase implements Thermometer, HumiditySensor, AudioSensor, BinarySensor, MotionSensor, Sensors, UnifiMotionDevice {
     motionTimeout: NodeJS.Timeout;
 
     constructor(public protect: UnifiProtect, nativeId: string, protectSensor: Readonly<ProtectSensorConfig>) {
@@ -68,16 +58,21 @@ export class UnifiSensor extends ScryptedDeviceBase implements Thermometer, Humi
     }
 
     updateSmokeDetectorState(sensor: Readonly<ProtectSensorConfig>) {
+        const { featureFlags, smokeStatus } = sensor as ProtectSmokeDetectorConfig;
+        const alarmTypes = featureFlags?.alarmTypes || [];
         // smokeStatus is null until the detector reports in. keep the last known
-        // state in that case rather than clearing an alarm that may still be active.
-        const smokeStatus = (sensor as ProtectSmokeDetectorConfig).smokeStatus;
-        if (!smokeStatus)
-            return;
-        const interfaces = getSmokeDetectorInterfaces(sensor);
-        if (interfaces.includes(ScryptedInterface.SmokeSensor))
-            this.smokeDetected = !!smokeStatus.smokeAlarm;
-        if (interfaces.includes(ScryptedInterface.CarbonMonoxideSensor))
-            this.carbonMonoxideDetected = !!smokeStatus.coAlarm;
+        // state in that case rather than clearing an alarm that may still be active,
+        // but still create the keys so consumers (HomeKit) can see which alarms exist.
+        const getValue = (key: string, alarm: boolean | undefined) => smokeStatus
+            ? (alarm ? 1 : 0)
+            : (this.sensors?.[key]?.value ?? 0);
+        const sensors: Record<string, Sensor> = {};
+        if (alarmTypes.includes('smoke'))
+            sensors.smoke = { name: 'Smoke', value: getValue('smoke', smokeStatus?.smokeAlarm) };
+        if (alarmTypes.includes('CO'))
+            sensors.co = { name: 'Carbon Monoxide', value: getValue('co', smokeStatus?.coAlarm) };
+        // assign a new object so the property change is emitted.
+        this.sensors = sensors;
     }
 
     setMotionDetected(motionDetected: boolean) {
