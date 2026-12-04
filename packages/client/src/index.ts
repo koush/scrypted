@@ -123,7 +123,9 @@ export async function logoutScryptedClient(baseUrl?: string) {
     return response.body;
 }
 
-function getBaseUrl(href: string) {
+function getBaseUrl(href: string | undefined) {
+    if (!href)
+        return;
     try {
         // an endpoint within scrypted will be served at /endpoint/[org/][id]
         // find the endpoint prefix and anything prior to that will be the server base url.
@@ -143,9 +145,19 @@ function getBaseUrl(href: string) {
     }
 }
 
-function importMetaUrlWithoutAssetsPath() {
-    // @ts-ignore
-    const url = new URL(import.meta.url);
+let moduleUrl: string | undefined;
+
+// For UIs embedded in another app, such as NVR cards inside Home Assistant, where
+// window.location and document.baseURI belong to the host app. ESM browser entries
+// can call this with their own module URL.
+export function setModuleUrl(url: string) {
+    moduleUrl = url;
+}
+
+function moduleUrlWithoutAssetsPath() {
+    if (!moduleUrl)
+        return;
+    const url = new URL(moduleUrl);
     const parts = url.pathname.split('/');
     parts.pop();
     parts.pop();
@@ -158,7 +170,7 @@ function importMetaUrlWithoutAssetsPath() {
 export function getCurrentBaseUrlRaw() {
     const url = getBaseUrl(window.location.href)
         || getBaseUrl(document.baseURI)
-        || getBaseUrl(importMetaUrlWithoutAssetsPath());
+        || getBaseUrl(moduleUrlWithoutAssetsPath());
 
     if (!url) {
         try {

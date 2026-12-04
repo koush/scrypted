@@ -3,6 +3,7 @@
         "module": "commonjs",
         "target": "esnext",
         "noImplicitAny": true,
+        "rootDir": "../../",
         "outDir": "./dist",
         "esModuleInterop": true,
         "sourceMap": true,
