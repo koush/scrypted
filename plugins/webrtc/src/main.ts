@@ -281,9 +281,9 @@ export class WebRTCPlugin extends AutoenableMixinProvider implements DeviceCreat
         this.storageSettings.values.maximumCompatibilityMode = false;
 
         this.converters = [
-            ["*/*", ScryptedMimeTypes.RTCSignalingChannel],
-            [ScryptedMimeTypes.RTCSignalingSession, ScryptedMimeTypes.RTCConnectionManagement],
-            [ScryptedMimeTypes.RTCSignalingChannel, ScryptedMimeTypes.FFmpegInput],
+            ["*/*", ScryptedMimeTypes.RTCSignalingChannel, true],
+            [ScryptedMimeTypes.RTCSignalingSession, ScryptedMimeTypes.RTCConnectionManagement, false],
+            [ScryptedMimeTypes.RTCSignalingChannel, ScryptedMimeTypes.FFmpegInput, false],
         ]
 
         deviceManager.onDevicesChanged({ devices: [] });
