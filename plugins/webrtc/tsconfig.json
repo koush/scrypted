@@ -6,7 +6,8 @@
         "moduleResolution": "Node16",
         "esModuleInterop": true,
         "sourceMap": true,
-        "strict": false
+        "strict": false,
+        "useDefineForClassFields": false
     },
     "include": [
         "src/**/*"
