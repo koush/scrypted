@@ -339,7 +339,7 @@ export async function createConsoleServer(remoteStdout: Readable, remoteStderr: 
         pluginConsole,
         readPort,
         writePort,
-    };
+    } satisfies ConsoleServer;
 }
 
 export function pipeWorkerConsole(nativeWorker: { stdout: Readable, stderr: Readable }, useConsole = console) {
