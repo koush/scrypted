@@ -28,7 +28,7 @@
       "interfaces": [
          "Settings",
          "MixinProvider",
-         "BufferConverter"
+         "MediaConverter"
       ],
       "pluginDependencies": [
          "@scrypted/webrtc",

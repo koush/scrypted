@@ -7,7 +7,7 @@ import { addTrackControls, getSpsPps, parseSdp } from '@scrypted/common/src/sdp-
 import { SettingsMixinDeviceBase, SettingsMixinDeviceOptions } from "@scrypted/common/src/settings-mixin";
 import { sleep } from '@scrypted/common/src/sleep';
 import { StreamChunk, StreamParser } from '@scrypted/common/src/stream-parser';
-import sdk, { BufferConverter, ChargeState, EventListenerRegister, FFmpegInput, ForkWorker, MediaObject, MediaStreamDestination, MediaStreamOptions, MixinProvider, RequestMediaStreamOptions, ResponseMediaStreamOptions, ScryptedDevice, ScryptedDeviceType, ScryptedInterface, ScryptedMimeTypes, Setting, SettingValue, Settings, VideoCamera, VideoCameraConfiguration, WritableDeviceState } from '@scrypted/sdk';
+import sdk, { ChargeState, EventListenerRegister, FFmpegInput, ForkWorker, MediaConverter, MediaObject, MediaStreamDestination, MediaStreamOptions, MixinProvider, RequestMediaStreamOptions, ResponseMediaStreamOptions, ScryptedDevice, ScryptedDeviceType, ScryptedInterface, ScryptedMimeTypes, Setting, SettingValue, Settings, VideoCamera, VideoCameraConfiguration, WritableDeviceState } from '@scrypted/sdk';
 import { StorageSettings } from '@scrypted/sdk/storage-settings';
 import crypto from 'crypto';
 import { once } from 'events';
@@ -1558,7 +1558,7 @@ function millisUntilMidnight() {
   return (midnight.getTime() - new Date().getTime());
 }
 
-export class RebroadcastPlugin extends AutoenableMixinProvider implements MixinProvider, BufferConverter, Settings, Settings {
+export class RebroadcastPlugin extends AutoenableMixinProvider implements MixinProvider, MediaConverter, Settings, Settings {
   // no longer in use, but kept for future use.
   storageSettings = new StorageSettings(this, {
     defaultRtspParser: {
@@ -1590,8 +1590,7 @@ export class RebroadcastPlugin extends AutoenableMixinProvider implements MixinP
 
     this.log.clearAlerts();
 
-    this.fromMimeType = 'x-scrypted/x-rfc4571';
-    this.toMimeType = ScryptedMimeTypes.FFmpegInput;
+    this.converters = [['x-scrypted/x-rfc4571', ScryptedMimeTypes.FFmpegInput, true]];
 
     // trigger the prebuffer. do this on next tick
     // to allow the mixins to spin up from this provider.
@@ -1628,7 +1627,7 @@ export class RebroadcastPlugin extends AutoenableMixinProvider implements MixinP
   }
 
 
-  async convert(data: Buffer, fromMimeType: string, toMimeType: string): Promise<Buffer> {
+  async convertMedia(data: Buffer, fromMimeType: string, toMimeType: string): Promise<Buffer> {
     const json = JSON.parse(data.toString());
     const { url, sdp } = json;
 
