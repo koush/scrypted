@@ -197,4 +197,5 @@ export interface PluginRemote {
 
 export interface MediaObjectRemote extends MediaObject {
     getData(): Promise<Buffer | string>;
+    trusted: boolean;
 }

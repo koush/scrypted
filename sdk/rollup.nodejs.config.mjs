@@ -28,6 +28,29 @@ function replaceCreateRequire() {
     };
 }
 
+// matter.js includes a Bun-only sqlite driver that is imported dynamically.
+// Rollup hoists the commonjs require to the top level, so replace it with a
+// stub that is never used on Node.js.
+function bunSqliteStub() {
+    return {
+        name: 'bun-sqlite-stub',
+        resolveId(source) {
+            if (source === 'bun:sqlite' || source.startsWith('bun:sqlite?'))
+                return '\0bun:sqlite';
+        },
+        load(id) {
+            if (id === '\0bun:sqlite')
+                return `export class Database {
+    constructor() {
+        throw new Error('bun:sqlite is only available in Bun');
+    }
+}
+export const constants = {};
+export default { Database, constants };`;
+        },
+    };
+}
+
 // optional dependencies are installed by the server at runtime and resolved
 // through require/NODE_PATH. esm output cannot resolve them with a bare import,
 // so route them through require in the banner shim below.
@@ -122,6 +145,7 @@ globalThis.require = __scryptedCreateRequire(import.meta.url);
 
         plugins: [
             replaceCreateRequire(),
+            bunSqliteStub(),
             isEsm && optionalDependencyShims(),
             // use this to inject sdk init.
             virtual({

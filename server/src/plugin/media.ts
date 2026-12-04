@@ -24,6 +24,7 @@ function mimeMatches(target: MimeType, candidate: MimeType) {
 type IdBufferConverter = BufferConverter & {
     id: string;
     name: string;
+    requireTrusted: boolean;
 };
 
 function getBuiltinId(n: number) {
@@ -39,6 +40,16 @@ export abstract class MediaManagerBase implements MediaManager {
     #getMixinConsole: (mixinId: string, nativeId: ScryptedNativeId) => Console;
     #trusted: boolean;
     #connectRPCObject: (value: any) => Promise<any>;
+    static #untrustedTypes = new Set<string>();
+
+    static {
+        this.#untrustedTypes.add(ScryptedMimeTypes.FFmpegInput);
+        this.#untrustedTypes.add(ScryptedMimeTypes.FFmpegTranscodeStream);
+        this.#untrustedTypes.add(ScryptedMimeTypes.Url);
+        this.#untrustedTypes.add(ScryptedMimeTypes.LocalUrl);
+        this.#untrustedTypes.add(ScryptedMimeTypes.InsecureLocalUrl);
+        this.#untrustedTypes.add(ScryptedMimeTypes.MediaStreamUrl);
+    }
 
     constructor(
         getSystemState: () => { [id: string]: { [property: string]: SystemDeviceState } },
@@ -55,44 +66,17 @@ export abstract class MediaManagerBase implements MediaManager {
         this.#trusted = trusted;
         this.#connectRPCObject = connectRPCObject;
 
-        if (trusted) {
-            for (const h of ['http', 'https']) {
-                this.builtinConverters.push({
-                    id: getBuiltinId(this.builtinConverters.length),
-                    name: 'HTTP Converter',
-                    fromMimeType: ScryptedMimeTypes.SchemePrefix + h,
-                    toMimeType: ScryptedMimeTypes.MediaObject,
-                    convert: async (data, fromMimeType, toMimeType) => {
-                        const ab = await fetch(data.toString());
-                        const mimeType = ab.headers.get('Content-type') || toMimeType;
-                        const mo = this.createMediaObject(Buffer.from(await ab.arrayBuffer()), mimeType);
-                        return mo;
-                    }
-                });
-            }
-
+        for (const h of ['http', 'https']) {
             this.builtinConverters.push({
                 id: getBuiltinId(this.builtinConverters.length),
-                name: 'File Converter',
-                fromMimeType: ScryptedMimeTypes.SchemePrefix + 'file',
+                name: 'HTTP Converter',
+                fromMimeType: ScryptedMimeTypes.SchemePrefix + h,
                 toMimeType: ScryptedMimeTypes.MediaObject,
+                requireTrusted: true,
                 convert: async (data, fromMimeType, toMimeType) => {
-                    const url = data.toString();
-                    const filename = url.substring('file:'.length);
-
-                    if (toMimeType === ScryptedMimeTypes.FFmpegInput) {
-                        const ffmpegInput: FFmpegInput = {
-                            url,
-                            inputArguments: [
-                                '-i', filename,
-                            ]
-                        };
-                        return this.createFFmpegMediaObject(ffmpegInput);
-                    }
-
-                    const ab = await fs.promises.readFile(filename);
-                    const mt = mime.lookup(filename);
-                    const mo = this.createMediaObject(ab, mt || 'application/octet-stream');
+                    const ab = await fetch(data.toString());
+                    const mimeType = ab.headers.get('Content-type') || toMimeType;
+                    const mo = this.createMediaObject(Buffer.from(await ab.arrayBuffer()), mimeType);
                     return mo;
                 }
             });
@@ -100,9 +84,38 @@ export abstract class MediaManagerBase implements MediaManager {
 
         this.builtinConverters.push({
             id: getBuiltinId(this.builtinConverters.length),
+            name: 'File Converter',
+            fromMimeType: ScryptedMimeTypes.SchemePrefix + 'file',
+            toMimeType: ScryptedMimeTypes.MediaObject,
+            requireTrusted: true,
+            convert: async (data, fromMimeType, toMimeType) => {
+                const url = data.toString();
+                const filename = url.substring('file:'.length);
+
+                if (toMimeType === ScryptedMimeTypes.FFmpegInput) {
+                    const ffmpegInput: FFmpegInput = {
+                        url,
+                        inputArguments: [
+                            '-i', filename,
+                        ]
+                    };
+                    return this.createFFmpegMediaObject(ffmpegInput);
+                }
+
+                const ab = await fs.promises.readFile(filename);
+                const mt = mime.lookup(filename);
+                const mo = this.createMediaObject(ab, mt || 'application/octet-stream');
+                return mo;
+            }
+        });
+
+
+        this.builtinConverters.push({
+            id: getBuiltinId(this.builtinConverters.length),
             name: 'Url to FFmpegInput Converter',
             fromMimeType: ScryptedMimeTypes.Url,
             toMimeType: ScryptedMimeTypes.FFmpegInput,
+            requireTrusted: true,
             async convert(data, fromMimeType): Promise<Buffer> {
                 const url = data.toString();
                 const args: FFmpegInput = {
@@ -121,6 +134,7 @@ export abstract class MediaManagerBase implements MediaManager {
             name: 'FFmpegInput to MediaStreamUrl Converter',
             fromMimeType: ScryptedMimeTypes.FFmpegInput,
             toMimeType: ScryptedMimeTypes.MediaStreamUrl,
+            requireTrusted: true,
             async convert(data: Buffer, fromMimeType: string): Promise<Buffer> {
                 return data;
             }
@@ -131,6 +145,7 @@ export abstract class MediaManagerBase implements MediaManager {
             name: 'MediaStreamUrl to FFmpegInput Converter',
             fromMimeType: ScryptedMimeTypes.MediaStreamUrl,
             toMimeType: ScryptedMimeTypes.FFmpegInput,
+            requireTrusted: true,
             async convert(data, fromMimeType: string): Promise<Buffer> {
                 const mediaUrl: MediaStreamUrl = JSON.parse(data.toString());
 
@@ -159,16 +174,19 @@ export abstract class MediaManagerBase implements MediaManager {
             name: 'Image Converter',
             fromMimeType: 'image/*',
             toMimeType: 'image/*',
+            requireTrusted: false,
             convert: async (data, fromMimeType: string): Promise<Buffer> => {
                 return data as Buffer;
             }
         });
     }
 
-    async ensureTrusted(mediaObject: MediaObject): Promise<MediaObject> {
+    async ensureTrusted(mediaObject: MediaObjectRemote): Promise<MediaObject> {
         if (!mediaObject)
             throw new Error('Invalid MediaObject.');
 
+        // this is an early check to avoid additional work.
+        // it can't really be trusted when the value is true until cluster resolved and checked.
         if (mediaObject.trusted !== true) {
             throw new Error('Untrusted MediaObject.');
         }
@@ -195,8 +213,8 @@ export abstract class MediaManagerBase implements MediaManager {
         const isRpcProxyMethod: (obj: any) => Promise<boolean> = await peer.getParam('isRpcProxy');
         if (!isRpcProxyMethod) {
             throw new Error('Invalid MediaObject.');
-        } 
-        
+        }
+
         const isRpcProxy = await isRpcProxyMethod(remoteMediaObject);
         if (isRpcProxy === true) {
             throw new Error('Untrusted MediaObject.');
@@ -239,13 +257,14 @@ export abstract class MediaManagerBase implements MediaManager {
                 const device = this.#getDeviceById<BufferConverter>(id);
                 return {
                     id,
-                    name: device.name,
+                    name: device.name!,
                     fromMimeType: device.fromMimeType,
                     toMimeType: device.toMimeType,
+                    requireTrusted: false,
                     convert(data, fromMimeType, toMimeType, options?) {
                         return device.convert(data, fromMimeType, toMimeType, options);
                     },
-                } as IdBufferConverter;
+                } satisfies IdBufferConverter;
             });
 
         const mediaConverters = Object.entries(this.#getSystemState())
@@ -254,19 +273,20 @@ export abstract class MediaManagerBase implements MediaManager {
                 const device = this.#getDeviceById<MediaConverter & BufferConverter>(id);
 
                 try {
-                    return (device.converters || []).map(([fromMimeType, toMimeType], index) => {
+                    return (device.converters || []).map(([fromMimeType, toMimeType, trusted], index) => {
                         return {
                             id: `${id}-${index}`,
-                            name: device.name,
+                            name: device.name!,
                             fromMimeType,
                             toMimeType,
+                            requireTrusted: !!trusted,
                             convert(data, fromMimeType, toMimeType, options?) {
                                 // MediaConverter is injected the plugin's node runtime which may be compiled against an
                                 // older sdk that does not have MediaConverter. use the older convert method instead.
                                 // once BufferConverter is removed, this can be simplified to device.convertMedia.
                                 return (device.convertMedia || device.convert)(data, fromMimeType, toMimeType, options);
                             },
-                        } as IdBufferConverter;
+                        } satisfies IdBufferConverter;
                     });
                 }
                 catch (e) {
@@ -274,7 +294,7 @@ export abstract class MediaManagerBase implements MediaManager {
                 }
             });
 
-        const converters = [...mediaConverters.flat(), ...bufferConverters];
+        const converters: IdBufferConverter[] = [...mediaConverters.flat(), ...bufferConverters];
 
         // builtins should be after system converters. these should not be overriden by system,
         // as it could cause system instability with misconfiguration.
@@ -353,9 +373,21 @@ export abstract class MediaManagerBase implements MediaManager {
     }
 
     async #convert(converters: IdBufferConverter[], mediaObject: MediaObjectRemote, toMimeType: string): Promise<{ data: Buffer | string | any, mimeType: string }> {
-        // console.log('converting', mediaObject.mimeType, toMimeType);
+        // globalThis.console.log('converting', mediaObject.mimeType, toMimeType);
         const mediaMime = new MimeType(mediaObject.mimeType);
         const outputMime = new MimeType(toMimeType);
+
+        let untrusted: any;
+        try {
+            mediaObject = await this.ensureTrusted(mediaObject);
+        }
+        catch (e) {
+            untrusted = e || new Error('untrusted media object');
+        }
+
+        if (MediaManagerBase.#untrustedTypes.has(outputMime.essence) && untrusted) {
+            throw untrusted;
+        }
 
         if (mimeMatches(mediaMime, outputMime)) {
             return {
@@ -382,13 +414,15 @@ export abstract class MediaManagerBase implements MediaManager {
         const minimumWeight = .000001;
 
         for (const toMimeType of mediaObject.toMimeTypes instanceof Array ? mediaObject.toMimeTypes : []) {
-            console.log('biultin toMimeType', toMimeType);
+            console.log('builtin toMimeType', toMimeType);
             const id = `media-${toMimeType}`;
             converterMap.set(id, {
                 id,
                 name: `MediaObject to ${toMimeType}`,
                 fromMimeType: mediaObject.mimeType,
                 toMimeType,
+                // mediaobject's convert is called implemented so trust is not required as it runs within the media object caller runtime
+                requireTrusted: false,
                 convert: async (data, fromMimeType, toMimeType) => {
                     return mediaObject.convert!(toMimeType);
                 }
@@ -474,41 +508,70 @@ export abstract class MediaManagerBase implements MediaManager {
         route.shift();
         // also remove the output node.
         route.splice(route.length - 1);
-        let value = await mediaObject.getData();
-        let valueMime = new MimeType(mediaObject.mimeType);
 
-        while (route.length) {
-            const node = route.shift()!;
-            const converter = converterMap.get(node)!;
-            const converterToMimeType = new MimeType(converter.toMimeType!);
-            const converterFromMimeType = new MimeType(converter.fromMimeType!);
-            const type = converterToMimeType.type === '*' ? valueMime.type : converterToMimeType.type;
-            const subtype = converterToMimeType.subtype === '*' ? valueMime.subtype : converterToMimeType.subtype;
-            let targetMimeType = `${type}/${subtype}`;
-            if (!route.length && outputMime.parameters.size) {
-                const withParameters = new MimeType(targetMimeType);
-                for (const k of outputMime.parameters.keys()) {
-                    withParameters.parameters.set(k, outputMime.parameters.get(k)!);
+        const runRoute = async (cb: (converter: IdBufferConverter, valueMime: MimeType, targetMimeType: MimeType) => Promise<void>) => {
+            let valueMime = new MimeType(mediaObject.mimeType);
+            const dryRun = route.slice();
+            while (dryRun.length) {
+                if (MediaManagerBase.#untrustedTypes.has(valueMime.essence) && untrusted) {
+                    throw untrusted;
                 }
-                targetMimeType = outputMime.toString();
-            }
 
-            if (converter.toMimeType === ScryptedMimeTypes.MediaObject) {
-                const mo = await converter.convert!(value, valueMime.essence, toMimeType, { sourceId }) as MediaObjectInterface;
-                const found = await this.convertMediaObject(mo, toMimeType);
-                return {
-                    data: found,
-                    mimeType: toMimeType,
-                };
-            }
+                const node = dryRun.shift()!;
+                const converter = converterMap.get(node)!;
 
-            value = await converter.convert!(value, valueMime.essence, targetMimeType, { sourceId }) as string | Buffer;
-            valueMime = new MimeType(targetMimeType);
+                if (converter.requireTrusted && untrusted) {
+                    throw untrusted;
+                }
+
+                const converterToMimeType = new MimeType(converter.toMimeType!);
+                const type = converterToMimeType.type === '*' ? valueMime.type : converterToMimeType.type;
+                const subtype = converterToMimeType.subtype === '*' ? valueMime.subtype : converterToMimeType.subtype;
+                const targetMimeType = new MimeType(`${type}/${subtype}`);
+                if (!dryRun.length && outputMime.parameters.size) {
+                    for (const k of outputMime.parameters.keys()) {
+                        targetMimeType.parameters.set(k, outputMime.parameters.get(k)!);
+                    }
+                }
+
+                if (MediaManagerBase.#untrustedTypes.has(targetMimeType.essence) && untrusted) {
+                    throw untrusted;
+                }
+
+                if (converter.toMimeType === ScryptedMimeTypes.MediaObject) {
+                    await cb(converter, valueMime, outputMime);
+                    return;
+                }
+
+                await cb(converter, valueMime, targetMimeType);
+                valueMime = targetMimeType;
+            }
+        }
+
+        // dry run for trust check
+        await runRoute(async () => { })
+
+        let finalValueMime: MimeType;
+        let value: MediaObjectInterface | Buffer | any = await mediaObject.getData();
+        let finalConverter: IdBufferConverter;
+        await runRoute(async (converter, valueMime, targetMimeType) => {
+            finalConverter = converter;
+            value = await converter.convert!(value, valueMime.essence, targetMimeType.toString(), { sourceId });
+            finalValueMime = targetMimeType;
+        });
+
+        if (finalConverter!.toMimeType === ScryptedMimeTypes.MediaObject) {
+            const mo = value as MediaObjectInterface;
+            const found = await this.convertMediaObject(mo, toMimeType);
+            return {
+                data: found,
+                mimeType: toMimeType,
+            };
         }
 
         return {
             data: value,
-            mimeType: valueMime.essence,
+            mimeType: finalValueMime!.essence,
         };
     }
 }
