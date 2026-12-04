@@ -400,12 +400,10 @@ export function createClusterServer(mainFilename: string, scryptedRuntime: Scryp
 
                 // the remote address may be ipv4 embedded in ipv6, eg ::ffff:192.168.2.124.
                 // normalize before comparing.
-                if (!process.env.SCRYPTED_DISABLE_CLUSTER_SERVER_TRUST) {
-                    if (!net.isIP(auth.address)
-                        || auth.port !== socket.remotePort
-                        || removeIPv4EmbeddedIPv6(socket.remoteAddress!) !== removeIPv4EmbeddedIPv6(auth.address))
-                        throw new Error('cluster object address mismatch');
-                }
+                if (!net.isIP(auth.address)
+                    || auth.port !== socket.remotePort
+                    || removeIPv4EmbeddedIPv6(socket.remoteAddress!) !== removeIPv4EmbeddedIPv6(auth.address))
+                    throw new Error('cluster object address mismatch');
                 const challenge = await peer.getParam('challenge');
                 const respondChallenge = await peer.getParam('respondChallenge');
                 if (respondChallenge) {
