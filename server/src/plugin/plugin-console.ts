@@ -187,6 +187,8 @@ export function prepareConsoles(getConsoleName: () => string, systemManager: () 
 
 export async function createConsoleServer(remoteStdout: Readable, remoteStderr: Readable, header: string) {
     const outputs = new Map<ScryptedNativeId, StdPassThroughs>();
+    // active readers, ended when the console server is destroyed.
+    const readQueues = new Set<{ end(e?: Error): boolean }>();
 
     const addHeader = (pts: StdPassThroughs) => {
         pts.buffers.push(Buffer.from(header));
@@ -268,6 +270,7 @@ export async function createConsoleServer(remoteStdout: Readable, remoteStderr: 
         },
         readStream(nativeId: ScryptedNativeId, signal: AbortSignal) {
             const q = createAsyncQueue<Buffer>();
+            readQueues.add(q);
             const { buffers, stdout, stderr } = getPassthroughs(nativeId);
             const MAX_BUFFERED_LENGTH = 1024 * 1024;
             let bufferedLength = 0;
@@ -301,12 +304,17 @@ export async function createConsoleServer(remoteStdout: Readable, remoteStderr: 
                     }
                 }
                 finally {
+                    readQueues.delete(q);
                     stdout.removeListener('data', cb);
                     stderr.removeListener('data', cb);
+                    signal.removeEventListener('abort', onAbort);
                 }
             })();
         },
         destroy() {
+            for (const q of readQueues)
+                q.end(new Error('console server destroyed'));
+            readQueues.clear();
             outputs.clear();
         },
         write(nativeId: ScryptedNativeId, data: Buffer) {
