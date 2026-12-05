@@ -214,6 +214,12 @@ export class PluginComponent {
     }
 
     async getRemoteServicePort(pluginId: string, name: string, ...args: any[]): Promise<[number, string]> {
+        // the console read/write ports were replaced by the host served console
+        // reader and writer. fail fast so a caller probing for them falls back
+        // to those without reaching the plugin process.
+        if (name === 'console' || name === 'console-writer')
+            throw new Error(`the ${name} console port was removed`);
+
         return this.scrypted.plugins[pluginId]!.remote.getServicePort(name, ...args);
     }
 
