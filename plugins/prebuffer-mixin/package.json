@@ -37,7 +37,6 @@
       "realfs": true
    },
    "dependencies": {
-      "@koush/werift-src": "file:../../external/werift",
       "@scrypted/common": "file:../../common",
       "@scrypted/sdk": "file:../../sdk",
       "h264-sps-parser": "^0.2.1",

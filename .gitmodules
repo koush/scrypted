@@ -1,22 +1,23 @@
-[submodule "plugins/unifi-protect/src/unifi-protect"]
-	path = external/unifi-protect
-	url = ../../koush/unifi-protect.git
-[submodule "external/ring-client-api"]
-	path = external/ring-client-api
+[submodule "plugins/ring/vendor/ring-client-api"]
+	path = plugins/ring/vendor/ring-client-api
 	url = ../../koush/ring
 	branch = fork
 [submodule "plugins/vscode-typescript"]
 	path = plugins/vscode-typescript
 	url = ../../koush/scrypted-vscode-typescript/
-[submodule "external/werift"]
-	path = external/werift
+[submodule "plugins/webrtc/vendor/werift"]
+	path = plugins/webrtc/vendor/werift
 	url = ../../koush/werift-webrtc
 [submodule "plugins/sample-cameraprovider"]
 	path = plugins/sample-cameraprovider
 	url = ../../koush/scrypted-sample-cameraprovider
-[submodule "plugins/cloud/node-nat-upnp"]
-	path = plugins/cloud/external/node-nat-upnp
+[submodule "plugins/cloud/vendor/node-nat-upnp"]
+	path = plugins/cloud/vendor/node-nat-upnp
 	url = ../../koush/node-nat-upnp.git
 [submodule "plugins/wyze/docker-wyze-bridge"]
 	path = plugins/wyze/docker-wyze-bridge
 	url = ../../koush/docker-wyze-bridge.git
+[submodule "plugins/homekit/vendor/HAP-NodeJS"]
+	path = plugins/homekit/vendor/HAP-NodeJS
+	url = ../../koush/HAP-NodeJS.git
+	branch = secure-video

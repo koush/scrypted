@@ -22,9 +22,16 @@ echo "sdk > npm run build"
 npm run build
 popd
 
-pushd external/werift
-echo "external/werift > npm install"
+pushd plugins/webrtc/vendor/werift
+echo "plugins/webrtc/vendor/werift > npm install"
 npm install
+popd
+
+pushd plugins/homekit/vendor/HAP-NodeJS
+echo "plugins/homekit/vendor/HAP-NodeJS > npm install"
+npm install
+echo "plugins/homekit/vendor/HAP-NodeJS > npm run build"
+npm run build
 popd
 
 for directory in rtsp ffmpeg-camera amcrest onvif hikvision reolink unifi-protect webrtc homekit

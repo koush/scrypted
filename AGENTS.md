@@ -22,14 +22,17 @@ server downloads and runs plugins from the npm registry at runtime, it does not 
 | `plugins/` | `@scrypted/<name>` | Official plugins: core UI/automations, camera protocols, integrations, mixins, ML detectors, dev tools. Each is an independent npm package. |
 | `packages/` | `@scrypted/client`, `@scrypted/rpc`, `scrypted` CLI, etc. | Shared npm libraries published separately from the server. |
 | `install/` | — | Installers and deployment: Dockerfiles/compose, local OS dependency scripts (Linux/macOS/Windows), Home Assistant add-on config, Proxmox/LXC setup. |
-| `external/` | — | Git submodules for forked dependencies: `werift` (WebRTC), `ring-client-api`, `unifi-protect`. |
+| `plugins/vendor/`, `plugins/*/vendor/` | — | Git submodules for forked dependencies. `werift` (WebRTC) is shared across plugins and vendored under `plugins/webrtc/vendor/`; single-plugin forks live in the plugin's own `vendor/` directory (e.g. `plugins/ring/vendor/ring-client-api`, `plugins/homekit/vendor/HAP-NodeJS`). |
 | `sites/static/` | — | Static web content deployed to GitHub Pages (Google Cast receiver, Google Home local SDK app). |
 
 ### Other submodules
 
 Some plugins live in submodules: `plugins/sample-cameraprovider`, `plugins/vscode-typescript`,
-`plugins/cloud/external/node-nat-upnp`, `plugins/wyze/docker-wyze-bridge`. Run
-`git submodule update --init --recursive` before working with them.
+`plugins/wyze/docker-wyze-bridge`. Vendored forks live in `plugins/webrtc/vendor/werift` and
+`plugins/cloud/vendor/node-nat-upnp`; plugin-local forks use their own `vendor/` directory
+(`plugins/ring/vendor/ring-client-api`, `plugins/homekit/vendor/HAP-NodeJS`). Run
+`git submodule update --init --recursive` before working with them. `HAP-NodeJS` must also be
+built (`npm install && npm run build`) so homekit can resolve its `dist/` output.
 
 ## Server (`server/`)
 
@@ -115,7 +118,8 @@ Plugin build output: a `plugin.zip` (webpack bundle for Node plugins, or `src/ma
 ## Shared packages (`packages/`)
 
 `@scrypted/client` (API client), the `scrypted` CLI (install/serve/shell/console/RTSP tools),
-`@scrypted/rpc`, `@scrypted/auth-fetch`, `@scrypted/rtsp-server`, `@scrypted/h264-repacketizer`,
+`@scrypted/rpc`, `@scrypted/auth-fetch`, `@scrypted/rtsp-server`, `@scrypted/rtp`,
+`@scrypted/h264-repacketizer`,
 `@scrypted/h265-repacketizer`, `@scrypted/promise`, `@scrypted/deferred`,
 `@scrypted/stream-promise`, `@scrypted/self-signed-certificate`, `@scrypted/python-client`.
 Each is an independent npm project with its own build.
@@ -126,7 +130,8 @@ There is **no root package.json / npm workspace**. Each directory is its own pro
 
 ```sh
 # First-time setup: init submodules; install sdk, server, common, packages/client, and
-# packages/auth-fetch; build sdk; install external/werift; install a set of popular plugins.
+# packages/auth-fetch; build sdk; install plugins/webrtc/vendor/werift; build HAP-NodeJS; install a
+# set of popular plugins.
 ./npm-install.sh
 ```
 

@@ -31,6 +31,11 @@ jobs:
             
             # Loop through each changed directory
             for dir in $changed_dirs; do
+                # skip non-plugin directories such as plugins/vendor
+                if [[ ! -f "./plugins/$dir/package.json" ]]; then
+                  continue
+                fi
+
                 pushd "./plugins/$dir"
 
                 if [[ "$dir" == "core" ]]; then

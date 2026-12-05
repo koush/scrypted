@@ -166,7 +166,7 @@ function intercomFixture({ backchannel = true, udpFails = false } = {}) {
             ScryptedMimeTypes: { FFmpegInput: 'fixture' },
         },
         crypto: require('node:crypto'),
-        '../../../external/werift/packages/rtp/src/rtp/rtp': {
+        '../../../packages/rtp/src/index': {
             RtpPacket: { deSerialize: packet => packet },
         },
         '../../homekit/src/types/camera/jitter-buffer': { nextSequenceNumber: n => n + 1 },

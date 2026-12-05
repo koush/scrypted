@@ -2,7 +2,7 @@ import { RTSP_FRAME_MAGIC } from "@scrypted/common/src/rtsp-server";
 import { StreamChunk } from "@scrypted/common/src/stream-parser";
 import { ResponseMediaStreamOptions } from "@scrypted/sdk";
 import { EventEmitter } from "stream";
-import { RtpHeader, RtpPacket } from '../../../external/werift/packages/rtp/src/rtp/rtp';
+import { RtpHeader, RtpPacket } from '../../../packages/rtp/src/index';
 import { H264Repacketizer } from "../../homekit/src/types/camera/h264-packetizer";
 import { addRtpTimestamp, nextSequenceNumber } from "../../homekit/src/types/camera/jitter-buffer";
 import { createAACRTPPayload } from "./au";

@@ -44,7 +44,7 @@
       "cloudflared": "^0.5.3",
       "exponential-backoff": "^3.1.1",
       "http-proxy": "^1.18.1",
-      "nat-upnp": "file:./external/node-nat-upnp"
+      "nat-upnp": "file:./vendor/node-nat-upnp"
    },
    "devDependencies": {
       "@types/http-proxy": "^1.17.15",

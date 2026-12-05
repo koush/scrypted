@@ -3,7 +3,7 @@ import sdk, { Camera, Device, DeviceCreatorSettings, DeviceInformation, FFmpegIn
 import crypto from 'crypto';
 import { PassThrough } from "stream";
 import xml2js from 'xml2js';
-import { RtpPacket } from '../../../external/werift/packages/rtp/src/rtp/rtp';
+import { RtpPacket } from '../../../packages/rtp/src/index';
 import { OnvifIntercom } from "../../onvif/src/onvif-intercom";
 import { createRtspMediaStreamOptions, RtspProvider, RtspSmartCamera, UrlMediaStreamOptions } from "../../rtsp/src/rtsp";
 import { startRtpForwarderProcess } from '../../webrtc/src/rtp-forwarders';

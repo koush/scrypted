@@ -2,7 +2,7 @@ import sdk, { AudioSensor, FFmpegInput, MixinProvider, ScryptedDeviceBase, Scryp
 import { SettingsMixinDeviceBase, SettingsMixinDeviceOptions } from "@scrypted/sdk/settings-mixin";
 import { StorageSettings } from "@scrypted/sdk/storage-settings";
 import { startRtpForwarderProcess } from '../../webrtc/src/rtp-forwarders';
-import { RtpPacket } from "../../../external/werift/packages/rtp/src/rtp/rtp";
+import { RtpPacket } from "../../../packages/rtp/src/index";
 import { sleep } from "@scrypted/common/src/sleep";
 
 function pcmU8ToDb(payload: Uint8Array): number {

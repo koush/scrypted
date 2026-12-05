@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto';
 import { RtspServer, RtspStreamParser } from './rtsp-server';
 import { StreamChunk, StreamParserOptions } from './stream-parser';
-import { RtpPacket } from '@koush/werift-src/packages/rtp/src/rtp/rtp';
+import { RtpPacket } from '../../packages/rtp/src/index';
 
 // https://yumichan.net/video-processing/video-compression/introduction-to-h264-nal-unit/
 

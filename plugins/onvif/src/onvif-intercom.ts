@@ -3,7 +3,7 @@ import { RtspClient, parseSemicolonDelimited } from "@scrypted/common/src/rtsp-s
 import { parseSdp } from "@scrypted/common/src/sdp-utils";
 import sdk, { FFmpegInput, Intercom, MediaObject, ScryptedMimeTypes } from "@scrypted/sdk";
 import crypto from 'crypto';
-import { RtpPacket } from '../../../external/werift/packages/rtp/src/rtp/rtp';
+import { RtpPacket } from '../../../packages/rtp/src/index';
 import { nextSequenceNumber } from "../../homekit/src/types/camera/jitter-buffer";
 import { RtspSmartCamera } from "../../rtsp/src/rtsp";
 import { startRtpForwarderProcess } from '../../webrtc/src/rtp-forwarders';

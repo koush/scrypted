@@ -7,7 +7,7 @@ import sdk, { FFmpegInput } from "@scrypted/sdk";
 import child_process, { ChildProcess } from 'child_process';
 import dgram from 'dgram';
 import { Writable } from "stream";
-import { RtpPacket } from "../../../external/werift/packages/rtp/src/rtp/rtp";
+import { RtpPacket } from "../../../packages/rtp/src/index";
 
 const { mediaManager } = sdk;
 

@@ -7,7 +7,7 @@ import { getNvrSessionStream } from '../../../../nvr/nvr-plugin/src/session-stre
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore
-import { RtpPacket } from '../../../external/werift/packages/rtp/src/rtp/rtp';
+import { RtpPacket } from '../../rtp/src/index';
 
 function parse(parameters: string) {
     const spspps = parameters.split(',');

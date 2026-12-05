@@ -36,8 +36,8 @@
       "realfs": true
    },
    "dependencies": {
-      "@homebridge/hap-nodejs": "../../homekit-scratchpad/HAP-NodeJS",
-      "@koush/werift-src": "file:../../external/werift",
+      "@homebridge/hap-nodejs": "file:vendor/HAP-NodeJS",
+      "@koush/werift-src": "file:../webrtc/vendor/werift",
       "check-disk-space": "^3.4.0",
       "lodash": "^4.17.21",
       "mkdirp": "^3.0.1",
