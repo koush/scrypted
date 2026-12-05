@@ -1,18 +1,15 @@
 import { DeviceManager, ScryptedNativeId, SystemManager } from '@scrypted/types';
 import { Console } from 'console';
-import { once } from 'events';
-import net from 'net';
 import { PassThrough, Readable, Writable } from 'stream';
-import { clusterListenZero } from '../cluster/cluster-setup';
 import { createAsyncQueue } from '../async-queue';
 
 export interface ConsoleServer {
     pluginConsole: Console;
-    writePort: number,
     destroy(): void;
     clear(nativeId: ScryptedNativeId): void;
     read(nativeId: ScryptedNativeId): Buffer;
     readStream(nativeId: ScryptedNativeId, signal: AbortSignal): AsyncGenerator<Buffer>;
+    write(nativeId: ScryptedNativeId, data: Buffer): void;
 }
 
 export interface StdPassThroughs {
@@ -21,13 +18,74 @@ export interface StdPassThroughs {
     buffers: Buffer[];
 }
 
-export function getConsole(hook: (stdout: PassThrough, stderr: PassThrough) => Promise<void>,
-    also?: Console, alsoPrefix?: string) {
+interface ConsoleWriteTarget {
+    pluginId: string;
+    nativeId: ScryptedNativeId;
+    name?: string;
+}
 
+export function getConsole(getTarget: () => ConsoleWriteTarget | undefined,
+    getWriter: (pluginId: string, nativeId: ScryptedNativeId) => Promise<any>,
+    also?: Console, alsoPrefix?: string,
+    transform?: (data: Buffer, target: ConsoleWriteTarget) => Buffer | undefined) {
+
+    const MAX_BUFFERED_LENGTH = 1024 * 1024;
     const stdout = new PassThrough();
     const stderr = new PassThrough();
+    const queue = createAsyncQueue<Buffer>();
+    let queuedLength = 0;
+    // resolved on connect, so the name used for prefixing sticks until the next reconnect.
+    let target: ConsoleWriteTarget | undefined;
 
-    hook(stdout, stderr);
+    const submit = (data: Buffer) => {
+        if (!target)
+            return;
+        const transformed = transform ? transform(data, target) : data;
+        if (!transformed?.length)
+            return;
+        if (queuedLength >= MAX_BUFFERED_LENGTH)
+            return;
+        queuedLength += transformed.length;
+        queue.submit(transformed);
+    };
+
+    const connect = async () => {
+        // the device or mixin may have been deleted.
+        stdout.removeListener('data', submit);
+        stderr.removeListener('data', submit);
+        const newTarget = target = getTarget();
+        if (!newTarget)
+            return;
+
+        // submit console output into the queue while connecting and writing.
+        stdout.on('data', submit);
+        stderr.on('data', submit);
+
+        const writer = await getWriter(newTarget.pluginId, newTarget.nativeId);
+
+        while (true) {
+            const data = await queue.dequeue();
+            // coalesce everything buffered so far into a single write.
+            const remaining = queue.clear();
+            const batch = remaining.length ? Buffer.concat([data, ...remaining]) : data;
+            try {
+                await writer(batch);
+            }
+            finally {
+                // the batch is dropped if the write failed. it is not
+                // retained across reconnects.
+                queuedLength -= batch.length;
+            }
+        }
+    };
+
+    const tryConnect = () => {
+        connect().catch(() => {
+            // the cluster peer may have died or the host may be restarting.
+            setTimeout(tryConnect, 10000);
+        });
+    };
+    tryConnect();
 
     const ret = new Console(stdout, stderr);
 
@@ -63,7 +121,7 @@ export function getConsole(hook: (stdout: PassThrough, stderr: PassThrough) => P
     return ret;
 }
 
-export function prepareConsoles(getConsoleName: () => string, systemManager: () => SystemManager, deviceManager: () => DeviceManager, getPlugins: () => Promise<any>) {
+export function prepareConsoles(getConsoleName: () => string, systemManager: () => SystemManager, deviceManager: () => DeviceManager, getWriter: (pluginId: string, nativeId: ScryptedNativeId) => Promise<any>) {
     const deviceConsoles = new Map<string, Console>();
     function getDeviceConsole(nativeId?: ScryptedNativeId) {
         // the the plugin console is simply the default console
@@ -75,30 +133,10 @@ export function prepareConsoles(getConsoleName: () => string, systemManager: () 
         if (ret)
             return ret;
 
-        ret = getConsole(async (stdout, stderr) => {
-            const connect = async () => {
-                const plugins = await getPlugins();
-                const [port, host] = await plugins.getRemoteServicePort(getConsoleName(), 'console-writer');
-                const socket = net.connect({
-                    port,
-                    host,
-                });
-                socket.write(nativeId + '\n');
-                const writer = (data: Buffer) => {
-                    socket.write(data);
-                };
-                stdout.on('data', writer);
-                stderr.on('data', writer);
-                socket.on('error', () => {
-                    stdout.removeAllListeners();
-                    stderr.removeAllListeners();
-                    stdout.pause();
-                    stderr.pause();
-                    setTimeout(connect, 10000);
-                });
-            };
-            connect();
-        }, undefined, undefined);
+        ret = getConsole(() => ({
+            pluginId: getConsoleName(),
+            nativeId,
+        }), getWriter);
 
         deviceConsoles.set(nativeId, ret);
         return ret;
@@ -117,58 +155,25 @@ export function prepareConsoles(getConsoleName: () => string, systemManager: () 
         if (ret)
             return ret;
 
-        ret = getConsole(async (stdout, stderr) => {
-            if (!mixinId) {
-                return;
-            }
-            const reconnect = () => {
-                stdout.removeAllListeners();
-                stderr.removeAllListeners();
-                stdout.pause();
-                stderr.pause();
-                setTimeout(tryConnect, 10000);
+        ret = getConsole(() => {
+            // device or mixin deleted
+            const ds = deviceManager().getDeviceState(nativeId);
+            if (!ds)
+                return undefined;
+            const mixin = systemManager().getDeviceById(mixinId);
+            if (!mixin)
+                return undefined;
+            return {
+                pluginId: mixin.pluginId,
+                nativeId: mixin.nativeId,
+                name: ds.name,
             };
-
-            const connect = async () => {
-                const ds = deviceManager().getDeviceState(nativeId);
-                // device deleted
-                if (!ds)
-                    return;
-
-                const plugins = await getPlugins();
-                const mixin = systemManager().getDeviceById(mixinId);
-                // mixin deleted
-                if (!mixin)
-                    return;
-                const { pluginId, nativeId: mixinNativeId } = mixin;
-                const [port, host] = await plugins.getRemoteServicePort(pluginId, 'console-writer');
-                const socket = net.connect({
-                    port,
-                    host,
-                });
-                socket.on('error', () => { });
-                socket.write(mixinNativeId + '\n');
-                const writer = (data: Buffer) => {
-                    let str = data.toString().trim();
-                    str = str.replaceAll('\n', `\n[${ds.name}]: `);
-                    str = `[${ds.name}]: ` + str + '\n';
-                    socket.write(str);
-                };
-                stdout.on('data', writer);
-                stderr.on('data', writer);
-                socket.on('close', reconnect);
-            };
-
-            const tryConnect = async () => {
-                try {
-                    await connect();
-                }
-                catch (e) {
-                    reconnect();
-                }
-            }
-            tryConnect();
-        }, getDeviceConsole(nativeId), `[${systemManager().getDeviceById(mixinId)?.name}]`);
+        }, getWriter, getDeviceConsole(nativeId), `[${systemManager().getDeviceById(mixinId)?.name}]`, (data, target) => {
+            let str = data.toString().trim();
+            str = str.replaceAll('\n', `\n[${target.name}]: `);
+            str = `[${target.name}]: ` + str + '\n';
+            return Buffer.from(str);
+        });
 
         nativeIdConsoles.set(mixinId, ret);
         return ret;
@@ -243,34 +248,6 @@ export async function createConsoleServer(remoteStdout: Readable, remoteStderr: 
         pluginConsole = new Console(stdout, stderr);
     }
 
-    const sockets = new Set<net.Socket>();
-
-    const { server: writeServer, port: writePort } = await clusterListenZero(async (socket) => {
-        sockets.add(socket);
-        const [data] = await once(socket, 'data');
-        let filterStr: string = data.toString();
-        const newline = filterStr.indexOf('\n');
-        if (newline !== -1) {
-            socket.unshift(Buffer.from(filterStr.substring(newline + 1)));
-        }
-        filterStr = filterStr.substring(0, newline);
-
-        const filter = filterStr === 'undefined' ? undefined : filterStr;
-
-        const { stdout } = getPassthroughs(filter);
-        socket.pipe(stdout, { end: false });
-
-        const cleanup = () => {
-            socket.destroy();
-            socket.removeAllListeners();
-            sockets.delete(socket);
-        };
-
-        socket.once('close', cleanup);
-        socket.once('error', cleanup);
-        socket.once('end', cleanup);
-    });
-
     return {
         clear(nativeId: ScryptedNativeId) {
             if (!nativeId)
@@ -330,20 +307,13 @@ export async function createConsoleServer(remoteStdout: Readable, remoteStderr: 
             })();
         },
         destroy() {
-            for (const socket of sockets) {
-                socket.destroy();
-            }
-            sockets.clear();
             outputs.clear();
-
-            try {
-                writeServer.close();
-            }
-            catch (e) {
-            }
+        },
+        write(nativeId: ScryptedNativeId, data: Buffer) {
+            const pt = getPassthroughs(nativeId);
+            pt.stdout.write(data);
         },
         pluginConsole,
-        writePort,
     } satisfies ConsoleServer;
 }
 

@@ -1,4 +1,4 @@
-import type { ForkWorker, ScryptedStatic, SystemManager } from '@scrypted/types';
+import type { ForkWorker, ScryptedNativeId, ScryptedStatic, SystemManager } from '@scrypted/types';
 import child_process from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -60,7 +60,13 @@ export function startPluginRemote(mainFilename: string, pluginId: string, peerSe
         return pluginsPromise;
     }
 
-    const { getDeviceConsole, getMixinConsole } = prepareConsoles(() => peer.selfName, () => systemManager, () => deviceManager, getPlugins);
+    async function getWriter(pluginId: string, nativeId: ScryptedNativeId) {
+        const plugins = await getPlugins();
+        const service = await plugins.getConsoleWriteService(pluginId, nativeId);
+        return connectRPCObject(service);
+    }
+
+    const { getDeviceConsole, getMixinConsole } = prepareConsoles(() => peer.selfName, () => systemManager, () => deviceManager, getWriter);
 
     let replStreamService: (input: AsyncGenerator<Buffer>) => Promise<AsyncGenerator<Buffer>>;
 

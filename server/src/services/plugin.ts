@@ -203,12 +203,17 @@ export class PluginComponent {
         return consoleServer.readStream(await nativeId.promise, controller.signal);
     }
 
-    async getRemoteServicePort(pluginId: string, name: string, ...args: any[]): Promise<[number, string]> {
-        if (name === 'console-writer') {
-            const consoleServer = await this.scrypted.plugins[pluginId]!.consoleServer;
-            return [consoleServer.writePort, process.env.SCRYPTED_CLUSTER_ADDRESS!];
+    async getConsoleWriteService(pluginId: string, nativeId: ScryptedNativeId) {
+        return async (data: Buffer) => {
+            const host = this.scrypted.plugins[pluginId];
+            if (!host)
+                throw new Error(`plugin ${pluginId} is not running`);
+            const consoleServer = await host.consoleServer;
+            consoleServer.write(nativeId, data);
         }
+    }
 
+    async getRemoteServicePort(pluginId: string, name: string, ...args: any[]): Promise<[number, string]> {
         return this.scrypted.plugins[pluginId]!.remote.getServicePort(name, ...args);
     }
 

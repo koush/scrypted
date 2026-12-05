@@ -14,11 +14,10 @@ import traceback
 import zipfile
 from asyncio.events import AbstractEventLoop
 from asyncio.futures import Future
-from asyncio.streams import StreamReader, StreamWriter
 from collections.abc import Mapping
 from io import StringIO
 from pathlib import Path
-from typing import Any, Callable, Coroutine, Optional, Set, Tuple, TypedDict
+from typing import Any, Callable, Coroutine, Optional, Set, TypedDict
 
 import rpc
 import rpc_reader
@@ -648,7 +647,7 @@ class PluginRemote:
         self.systemManager: SystemManager = None
         self.mediaManager: MediaManager
         self.clusterManager: ClusterManager
-        self.consoles: Mapping[str, Future[Tuple[StreamReader, StreamWriter]]] = {}
+        self.consoles: Mapping[str, Future[Any]] = {}
         self.peer = clusterSetup.peer
         self.clusterSetup = clusterSetup
         self.api = api
@@ -676,25 +675,25 @@ class PluginRemote:
         if not consoleFuture:
             consoleFuture = Future()
             self.consoles[nativeId] = consoleFuture
-            plugins = await self.api.getComponent("plugins")
-            port, hostname = await plugins.getRemoteServicePort(
-                self.pluginId, "console-writer"
-            )
-            connection = await asyncio.open_connection(host=hostname, port=port)
-            _, writer = connection
-            if not nativeId:
-                nid = "undefined"
-            else:
-                nid = nativeId
-            nid += "\n"
-            writer.write(nid.encode("utf8"))
-            consoleFuture.set_result(connection)
-        _, writer = await consoleFuture
+            try:
+                plugins = await self.api.getComponent("plugins")
+                service = await plugins.getConsoleWriteService(self.pluginId, nativeId)
+                service = await self.clusterSetup.connectRPCObject(service)
+                consoleFuture.set_result(service)
+            except:
+                self.consoles.pop(nativeId, None)
+                raise
+        service = await consoleFuture
         strio = StringIO()
         print(*values, sep=sep, end=end, flush=flush, file=strio)
         strio.seek(0)
         b = strio.read().encode("utf8")
-        writer.write(b)
+        try:
+            await service(b)
+        except:
+            # drop the cached writer so the next print reacquires it.
+            self.consoles.pop(nativeId, None)
+            raise
 
     def print(
         self,
