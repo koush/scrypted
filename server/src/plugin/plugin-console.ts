@@ -273,11 +273,13 @@ export async function createConsoleServer(remoteStdout: Readable, remoteStderr: 
             readQueues.add(q);
             const { buffers, stdout, stderr } = getPassthroughs(nativeId);
             const MAX_BUFFERED_LENGTH = 1024 * 1024;
-            let bufferedLength = 0;
+            // the retained history is not counted against the live queue limit.
+            let historyLength = 0;
             for (const b of buffers) {
-                bufferedLength += b.length;
+                historyLength += b.length;
                 q.submit(b);
             }
+            let bufferedLength = 0;
             const cb = (data: Buffer) => {
                 bufferedLength += data.length;
                 if (bufferedLength >= MAX_BUFFERED_LENGTH) {
@@ -299,7 +301,10 @@ export async function createConsoleServer(remoteStdout: Readable, remoteStderr: 
                     for await (const b of q.queue) {
                         const remaining = q.clear();
                         const data = remaining.length ? Buffer.concat([b, ...remaining]) : b;
-                        bufferedLength -= data.length;
+                        // history is delivered first, so subtract it before live data.
+                        const historyDelivered = Math.min(historyLength, data.length);
+                        historyLength -= historyDelivered;
+                        bufferedLength -= data.length - historyDelivered;
                         yield data;
                     }
                 }
