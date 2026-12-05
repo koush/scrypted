@@ -120,16 +120,30 @@ export class PluginReplService extends ScryptedDeviceBase implements StreamServi
     }
 }
 
-export class PluginSocketService extends ScryptedDeviceBase implements StreamService<Buffer|string, Buffer> {
-    constructor(nativeId: ScryptedNativeId, public serviceName: string) {
-        super(nativeId);
+export class PluginConsoleService extends ScryptedDeviceBase implements StreamService<Buffer | string, Buffer> {
+    constructor() {
+        super(ConsoleServiceNativeId);
     }
 
     async connectStream(input?: AsyncGenerator<Buffer | string, void>, options?: any): Promise<AsyncGenerator<Buffer, void>> {
         const pluginId = options?.pluginId as string;
         if (!pluginId)
             throw new Error('must provide pluginId');
+        if (!input)
+            throw new Error('must provide input');
 
-        return connectPluginStream(pluginId, this.serviceName, input!, this.console);
+        const plugins = await sdk.systemManager.getComponent('plugins');
+
+        let servicePort: number | [number, string] | undefined;
+        try {
+            servicePort = await plugins.getRemoteServicePort(pluginId, 'console');
+        }
+        catch (e) {
+        }
+
+        if (servicePort)
+            return connectPluginStream(pluginId, 'console', input, this.console, servicePort);
+
+        return plugins.getConsoleStreamService(pluginId, input);
     }
 }

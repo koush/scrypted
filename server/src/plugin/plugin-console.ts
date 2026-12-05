@@ -4,14 +4,15 @@ import { once } from 'events';
 import net from 'net';
 import { PassThrough, Readable, Writable } from 'stream';
 import { clusterListenZero } from '../cluster/cluster-setup';
+import { createAsyncQueue } from '../async-queue';
 
 export interface ConsoleServer {
     pluginConsole: Console;
-    readPort: number,
     writePort: number,
     destroy(): void;
     clear(nativeId: ScryptedNativeId): void;
     read(nativeId: ScryptedNativeId): Buffer;
+    readStream(nativeId: ScryptedNativeId, signal: AbortSignal): AsyncGenerator<Buffer>;
 }
 
 export interface StdPassThroughs {
@@ -244,40 +245,6 @@ export async function createConsoleServer(remoteStdout: Readable, remoteStderr: 
 
     const sockets = new Set<net.Socket>();
 
-    const { server: readServer, port: readPort } = await clusterListenZero(async (socket) => {
-        sockets.add(socket);
-
-        let [filter] = await once(socket, 'data');
-        filter = filter.toString().trim();
-        if (filter === 'undefined')
-            filter = undefined;
-
-        const pts = outputs.get(filter);
-        const buffers = pts?.buffers;
-        if (buffers) {
-            const concat = Buffer.concat(buffers);
-            pts.buffers = [concat];
-            socket.write(concat);
-        }
-
-        const cb = (data: Buffer) => socket.write(data);
-        const { stdout, stderr } = getPassthroughs(filter);
-        stdout.on('data', cb);
-        stderr.on('data', cb);
-
-        const cleanup = () => {
-            stdout.removeListener('data', cb);
-            stderr.removeListener('data', cb);
-            socket.destroy();
-            socket.removeAllListeners();
-            sockets.delete(socket);
-        };
-
-        socket.on('close', cleanup);
-        socket.on('error', cleanup);
-        socket.on('end', cleanup);
-    });
-
     const { server: writeServer, port: writePort } = await clusterListenZero(async (socket) => {
         sockets.add(socket);
         const [data] = await once(socket, 'data');
@@ -322,6 +289,46 @@ export async function createConsoleServer(remoteStdout: Readable, remoteStderr: 
                 return Buffer.alloc(0);
             return Buffer.concat(pt.buffers);
         },
+        readStream(nativeId: ScryptedNativeId, signal: AbortSignal) {
+            const q = createAsyncQueue<Buffer>();
+            const { buffers, stdout, stderr } = getPassthroughs(nativeId);
+            const MAX_BUFFERED_LENGTH = 1024 * 1024;
+            let bufferedLength = 0;
+            for (const b of buffers) {
+                bufferedLength += b.length;
+                q.submit(b);
+            }
+            const cb = (data: Buffer) => {
+                bufferedLength += data.length;
+                if (bufferedLength >= MAX_BUFFERED_LENGTH) {
+                    stdout.removeListener('data', cb);
+                    stderr.removeListener('data', cb);
+                    q.end(new Error('console read queue exceeded 1MB'));
+                    return;
+                }
+                q.submit(data);
+            };
+            stdout.on('data', cb);
+            stderr.on('data', cb);
+            const onAbort = () => q.end(new Error('Aborted'));
+            signal.addEventListener('abort', onAbort);
+            if (signal.aborted)
+                onAbort();
+            return (async function* () {
+                try {
+                    for await (const b of q.queue) {
+                        const remaining = q.clear();
+                        const data = remaining.length ? Buffer.concat([b, ...remaining]) : b;
+                        bufferedLength -= data.length;
+                        yield data;
+                    }
+                }
+                finally {
+                    stdout.removeListener('data', cb);
+                    stderr.removeListener('data', cb);
+                }
+            })();
+        },
         destroy() {
             for (const socket of sockets) {
                 socket.destroy();
@@ -330,14 +337,12 @@ export async function createConsoleServer(remoteStdout: Readable, remoteStderr: 
             outputs.clear();
 
             try {
-                readServer.close();
                 writeServer.close();
             }
             catch (e) {
             }
         },
         pluginConsole,
-        readPort,
         writePort,
     } satisfies ConsoleServer;
 }

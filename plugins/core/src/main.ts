@@ -13,7 +13,7 @@ import { ClusterCore, ClusterCoreNativeId } from './cluster';
 import { LauncherMixin } from './launcher-mixin';
 import { MediaCore } from './media-core';
 import { checkLegacyLxc, checkLxc, checkLxcVersionUpdateNeeded } from './platform/lxc';
-import { ConsoleServiceNativeId, PluginReplService, PluginSocketService, ReplServiceNativeId } from './plugin-socket-service';
+import { ConsoleServiceNativeId, PluginReplService, PluginConsoleService, ReplServiceNativeId } from './plugin-socket-service';
 import { ScriptCore, ScriptCoreNativeId, newScript } from './script-core';
 import { TerminalService, TerminalServiceNativeId, newTerminalService } from './terminal-service';
 import { UsersCore, UsersNativeId } from './user';
@@ -33,7 +33,7 @@ class ScryptedCore extends ScryptedDeviceBase implements HttpRequestHandler, Dev
     aggregateCore: AggregateCore;
     automationCore: AutomationCore;
     users: UsersCore;
-    consoleService: PluginSocketService;
+    consoleService: PluginConsoleService;
     replService: PluginReplService;
     terminalService: TerminalService;
     localAddresses: string[];
@@ -313,7 +313,7 @@ class ScryptedCore extends ScryptedDeviceBase implements HttpRequestHandler, Dev
         if (nativeId === ReplServiceNativeId)
             return this.replService ||= new PluginReplService();
         if (nativeId === ConsoleServiceNativeId)
-            return this.consoleService ||= new PluginSocketService(ConsoleServiceNativeId, 'console');
+            return this.consoleService ||= new PluginConsoleService();
     }
 
     async releaseDevice(id: string, nativeId: string): Promise<void> {

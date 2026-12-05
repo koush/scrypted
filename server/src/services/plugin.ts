@@ -6,6 +6,7 @@ import { hasMixinCycle } from "../mixin/mixin-cycle";
 import { ScryptedRuntime } from "../runtime";
 import { sleep } from "../sleep";
 import { getState } from "../state";
+import { Deferred } from "../deferred";
 
 
 export async function getNpmPackageInfo(pkg: string) {
@@ -178,11 +179,31 @@ export class PluginComponent {
         return consoleServer.read(pluginDevice.nativeId).toString();
     }
 
+    async getConsoleStreamService(pluginId: string, input: AsyncGenerator<Buffer>) {
+        const controller = new AbortController();
+        const nativeId = new Deferred<ScryptedNativeId>();
+        nativeId.promise.catch(() => { });
+        (async () => {
+            try {
+                for await (const f of input) {
+                    const str = f.toString().trim();
+                    nativeId.resolve(str === 'undefined' ? undefined : str);
+                }
+            }
+            catch (e) {
+            }
+            finally {
+                if (!nativeId.finished)
+                    nativeId.reject(new Error('must provide nativeId'));
+                controller.abort();
+            }
+        })();
+
+        const consoleServer = await this.scrypted.plugins[pluginId]!.consoleServer;
+        return consoleServer.readStream(await nativeId.promise, controller.signal);
+    }
+
     async getRemoteServicePort(pluginId: string, name: string, ...args: any[]): Promise<[number, string]> {
-        if (name === 'console') {
-            const consoleServer = await this.scrypted.plugins[pluginId]!.consoleServer;
-            return [consoleServer.readPort, process.env.SCRYPTED_CLUSTER_ADDRESS!];
-        }
         if (name === 'console-writer') {
             const consoleServer = await this.scrypted.plugins[pluginId]!.consoleServer;
             return [consoleServer.writePort, process.env.SCRYPTED_CLUSTER_ADDRESS!];
