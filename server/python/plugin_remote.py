@@ -633,6 +633,14 @@ def safe_set_result(fut: Future, result: Any):
         pass
 
 
+class ConsoleWriteQueue:
+    def __init__(self):
+        self.buffer = bytearray()
+        self.writer = None
+        self.task: Optional[asyncio.Task] = None
+        self.flushed: Optional[Future] = None
+
+
 class PluginRemote:
     def __init__(
         self,
@@ -647,7 +655,7 @@ class PluginRemote:
         self.systemManager: SystemManager = None
         self.mediaManager: MediaManager
         self.clusterManager: ClusterManager
-        self.consoles: Mapping[str, Future[Any]] = {}
+        self.consoles: dict[str, ConsoleWriteQueue] = {}
         self.peer = clusterSetup.peer
         self.clusterSetup = clusterSetup
         self.api = api
@@ -663,6 +671,56 @@ class PluginRemote:
             "setNativeId",
         ]
 
+    def _queue_console_print(self, nativeId, values, sep, end, flush, wait=False):
+        queue = self.consoles.get(nativeId)
+        if queue is None:
+            queue = self.consoles[nativeId] = ConsoleWriteQueue()
+        # Match the Node console's soft limit: one print can cross the threshold.
+        if len(queue.buffer) >= 1024 * 1024:
+            return
+
+        output = StringIO()
+        print(*values, sep=sep, end=end, flush=flush, file=output)
+        data = output.getvalue().encode("utf8")
+        if not data:
+            return
+        queue.buffer.extend(data)
+        if wait and queue.flushed is None:
+            queue.flushed = self.loop.create_future()
+        if queue.task is None:
+            queue.task = self.loop.create_task(self._drain_console(nativeId, queue))
+        return queue.flushed
+
+    async def _drain_console(self, nativeId, queue: ConsoleWriteQueue):
+        try:
+            while queue.buffer:
+                data = bytes(queue.buffer)
+                queue.buffer.clear()
+                flushed, queue.flushed = queue.flushed, None
+                try:
+                    if queue.writer is None:
+                        plugins = await self.api.getComponent("plugins")
+                        service = await plugins.getConsoleWriteService(self.pluginId, nativeId)
+                        queue.writer = await self.clusterSetup.connectRPCObject(service)
+                    await queue.writer(data)
+                except asyncio.CancelledError:
+                    if flushed is not None:
+                        flushed.cancel()
+                    raise
+                except Exception as error:
+                    queue.writer = None
+                    if flushed is not None:
+                        flushed.set_exception(error)
+                else:
+                    if flushed is not None:
+                        flushed.set_result(None)
+        finally:
+            queue.task = None
+            if queue.flushed is not None:
+                queue.flushed.cancel()
+                queue.flushed = None
+            queue.buffer.clear()
+
     async def print_async(
         self,
         nativeId: str,
@@ -671,29 +729,9 @@ class PluginRemote:
         end: Optional[str] = "\n",
         flush: bool = False,
     ):
-        consoleFuture = self.consoles.get(nativeId)
-        if not consoleFuture:
-            consoleFuture = Future()
-            self.consoles[nativeId] = consoleFuture
-            try:
-                plugins = await self.api.getComponent("plugins")
-                service = await plugins.getConsoleWriteService(self.pluginId, nativeId)
-                service = await self.clusterSetup.connectRPCObject(service)
-                consoleFuture.set_result(service)
-            except:
-                self.consoles.pop(nativeId, None)
-                raise
-        service = await consoleFuture
-        strio = StringIO()
-        print(*values, sep=sep, end=end, flush=flush, file=strio)
-        strio.seek(0)
-        b = strio.read().encode("utf8")
-        try:
-            await service(b)
-        except:
-            # drop the cached writer so the next print reacquires it.
-            self.consoles.pop(nativeId, None)
-            raise
+        flushed = self._queue_console_print(nativeId, values, sep, end, flush, wait=True)
+        if flushed is not None:
+            await asyncio.shield(flushed)
 
     def print(
         self,
@@ -703,10 +741,7 @@ class PluginRemote:
         end: Optional[str] = "\n",
         flush: bool = False,
     ):
-        asyncio.run_coroutine_threadsafe(
-            self.print_async(nativeId, *values, sep=sep, end=end, flush=flush),
-            self.loop,
-        )
+        self.loop.call_soon_threadsafe(self._queue_console_print, nativeId, values, sep, end, flush)
 
     async def loadZip(self, packageJson, zipAPI: Any, options: dict):
         try:

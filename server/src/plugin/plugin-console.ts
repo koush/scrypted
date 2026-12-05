@@ -281,13 +281,13 @@ export async function createConsoleServer(remoteStdout: Readable, remoteStderr: 
             }
             let bufferedLength = 0;
             const cb = (data: Buffer) => {
-                bufferedLength += data.length;
                 if (bufferedLength >= MAX_BUFFERED_LENGTH) {
                     stdout.removeListener('data', cb);
                     stderr.removeListener('data', cb);
                     q.end(new Error('console read queue exceeded 1MB'));
                     return;
                 }
+                bufferedLength += data.length;
                 q.submit(data);
             };
             stdout.on('data', cb);
