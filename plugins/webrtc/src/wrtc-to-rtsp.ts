@@ -219,7 +219,10 @@ export async function createRTCPeerConnectionSource(options: {
                 const pc = await peerConnection.promise;
                 if (setup.datachannel) {
                     pc.createDataChannel(setup.datachannel.label, setup.datachannel.dict);
-                    // pc.sctpTransport.mid = '2';
+                    // audio/video mids are hardcoded above, and mid allocation does not
+                    // know about them, so the data channel m-line would also get mid 0.
+                    // https://github.com/koush/scrypted/issues/2269
+                    pc.sctpTransport.mid = '2';
                 }
 
                 const gatheringPromise = pc.iceGatheringState === 'complete' ? Promise.resolve(undefined) : new Promise(resolve => pc.iceGatheringStateChange.subscribe(state => {
