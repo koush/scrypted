@@ -188,9 +188,18 @@ export class ReolinkCameraClient {
             }
         }
         const entries = Array.isArray(result) ? result : [result];
-        if (this.parameters === parameters && entries.some(entry => entry?.error?.rspCode === -6)) {
-            this.parameters = undefined;
-            this.tokenLease = undefined;
+        if (this.parameters === parameters) {
+            const codes = entries.map(entry => entry?.error?.rspCode);
+            if (codes.includes(-6)) {
+                // The camera already ended the session: log in fresh.
+                this.parameters = undefined;
+                this.tokenLease = undefined;
+            }
+            else if (codes.includes(-104)) {
+                // The camera rejected the token but may still hold its session
+                // (seen on the Video Doorbell PoE): log it out, then log in again.
+                this.tokenLease = 0;
+            }
         }
         return response;
     }
