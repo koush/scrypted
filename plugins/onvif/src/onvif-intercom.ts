@@ -54,6 +54,7 @@ export class OnvifIntercom implements Intercom {
         let serverRtp: number;
         let transportDict: ReturnType<typeof parseSemicolonDelimited>;
         let tcp = false;
+        let sessionHeader: string;
         try {
             const headers: any = {
                 Require,
@@ -63,6 +64,7 @@ export class OnvifIntercom implements Intercom {
             const response = await intercomClient.request('SETUP', headers, audioBackchannel.control);
             transportDict = parseSemicolonDelimited(response.headers.transport);
             intercomClient.session = response.headers.session.split(';')[0];
+            sessionHeader = response.headers.session;
             ip = new URL(this.url).hostname;
 
             const { server_port } = transportDict;
@@ -81,6 +83,7 @@ export class OnvifIntercom implements Intercom {
             const response = await intercomClient.request('SETUP', headers, audioBackchannel.control);
             transportDict = parseSemicolonDelimited(response.headers.transport);
             intercomClient.session = response.headers.session.split(';')[0];
+            sessionHeader = response.headers.session;
             ip = '127.0.0.1';
             const server = await createBindZero('udp4');
             intercomClient.client.on('close', () => server.server.close());
@@ -113,6 +116,19 @@ export class OnvifIntercom implements Intercom {
         await intercomClient.play({
             Require,
         });
+
+        // the backchannel connection is send only and never runs the RtspClient read loop,
+        // so the RTSP session must be kept alive explicitly. otherwise the camera expires
+        // the session (30s on Reolink doorbells) and silently discards the talkback audio.
+        // the RTSP default session timeout is 60s when the camera does not specify one.
+        const sessionTimeout = parseInt(parseSemicolonDelimited(sessionHeader).timeout) || 60;
+        const keepAlive = setInterval(() => {
+            const write = intercomClient.hasGetParameter
+                ? intercomClient.writeGetParameter()
+                : intercomClient.writeOptions();
+            write.catch(() => { });
+        }, Math.max(sessionTimeout / 2, 1) * 1000);
+        intercomClient.client.once('close', () => clearInterval(keepAlive));
 
         let pending: RtpPacket;
         let seqNumber = 0;
