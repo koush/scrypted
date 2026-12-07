@@ -772,14 +772,18 @@ export class WebRTCConnectionManagement implements RTCConnectionManagement {
 
         this.negotiation.then(async () => {
             try {
-                this.console.log('waiting ice connected');
-                if (this.pc.remoteIsBundled)
+                if (this.pc.remoteIsBundled) {
+                    this.console.log('waiting connected');
                     await waitConnected(this.pc);
-                else
+                    this.console.log('done waiting connected');
+                }
+                else {
+                    this.console.log('waiting ice connected');
                     await waitIceConnected(this.pc);
+                    this.console.log('done waiting ice connected');
+                }
                 if (ret.removed.finished)
                     return;
-                this.console.log('done waiting ice connected');
                 const f = await createTrackForwarder(videoTransceiver, audioTransceiver);
                 ret.attachForwarder(f);
                 ret.removed.promise.finally(() => f?.kill());

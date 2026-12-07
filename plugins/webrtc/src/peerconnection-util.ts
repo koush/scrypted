@@ -50,7 +50,17 @@ export function waitIceConnected(pc: RTCPeerConnection) {
     return statePromise(pc.iceConnectionStateChange, () => {
         if (isPeerIceConnectionClosed(pc))
             throw new Error('peer ice connection closed');
-        return pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
+        // Do not accept 'completed' here. In standard WebRTC, 'completed' means
+        // gathering and checking are done and a pair is nominated, but werift's
+        // 'completed' is only reported when local gathering finishes before
+        // connectivity checks begin (packages/ice/src/ice.ts gatherCandidates);
+        // its post-check success state is 'connected' (connect() ends with
+        // setState("connected") after nomination). Resolving on 'completed'
+        // therefore starts the track with no nominated pair, and
+        // logIsLocalIceTransport throws on ice.connection.nominated
+        // (HKSV3 remote playback, koush/scrypted#2271).
+        // return pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
+        return pc.iceConnectionState === 'connected';
     })
 }
 
