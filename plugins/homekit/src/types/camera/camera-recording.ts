@@ -319,7 +319,8 @@ export async function* handleFragmentsRequests(streamId: number, device: Scrypte
 
         // hap will also terminate the connection if too much prebuffer is sent too quickly.
         let checkMp4 = ffmpegInput.container !== 'mp4';
-        let needSkip = true;
+        // without prebuffer, the first fragment is the start of the motion event.
+        let needSkip = !!ffmpegInput.mediaStreamOptions?.prebuffer;
         let ftyp: Buffer[];
         let moov: Buffer[];
 
