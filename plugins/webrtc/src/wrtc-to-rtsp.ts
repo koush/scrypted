@@ -76,6 +76,10 @@ export async function createRTCPeerConnectionSource(options: {
                     ],
                 },
                 iceServers: getWeriftIceServers(setup.configuration),
+                // WebRTC senders pad out bandwidth estimation probes as
+                // payloadless RTP packets. RTSP consumers treat them as loss,
+                // so drop them and renumber the media sequence numbers.
+                filterProbePaddingOnReceiveRtp: true,
             });
 
             waitClosed(ret).then(() => cleanup());
