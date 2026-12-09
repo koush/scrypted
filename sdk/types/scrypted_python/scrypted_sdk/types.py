@@ -1130,7 +1130,7 @@ class TamperState(TypedDict):
     pass
 
 
-TYPES_VERSION = "0.5.62"
+TYPES_VERSION = "0.5.66"
 
 
 class AirPurifier:
@@ -1636,7 +1636,7 @@ class Scene:
 
 class Scriptable:
 
-    async def eval(self, source: ScriptSource, variables: Any = None) -> Any:
+    async def evalScript(self, source: ScriptSource, variables: Any = None) -> Any:
         pass
 
     async def loadScripts(self) -> Any:
@@ -2246,7 +2246,7 @@ class ScryptedInterfaceMethods(str, Enum):
     onConnection = "onConnection"
     onPush = "onPush"
     run = "run"
-    eval = "eval"
+    evalScript = "evalScript"
     loadScripts = "loadScripts"
     saveScript = "saveScript"
     forkInterface = "forkInterface"
@@ -3461,7 +3461,7 @@ ScryptedInterfaceDescriptors = {
   "Scriptable": {
     "name": "Scriptable",
     "methods": [
-      "eval",
+      "evalScript",
       "loadScripts",
       "saveScript"
     ],

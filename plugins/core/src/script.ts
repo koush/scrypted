@@ -118,7 +118,7 @@ export class Script extends ScryptedDeviceBase implements Scriptable, Program, S
         return this.runInternal(data['script.ts'], variables)
     }
 
-    async eval(source: ScriptSource, variables?: { [name: string]: any }) {
+    async evalScript(source: ScriptSource, variables?: { [name: string]: any }) {
         return this.runInternal(source.script!, variables, true);
     }
 

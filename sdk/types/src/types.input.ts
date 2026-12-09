@@ -1432,7 +1432,7 @@ export interface ScriptSource {
 export interface Scriptable {
   saveScript(script: ScriptSource): Promise<void>;
   loadScripts(): Promise<{ [filename: string]: ScriptSource }>;
-  eval(source: ScriptSource, variables?: { [name: string]: any }): Promise<any>;
+  evalScript(source: ScriptSource, variables?: { [name: string]: any }): Promise<any>;
 }
 
 /**
