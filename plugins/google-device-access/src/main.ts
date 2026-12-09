@@ -94,10 +94,41 @@ function toNestMode(mode: ThermostatMode): string {
     }
 }
 
-class NestRTCSessionControl implements RTCSessionControl {
-    refreshAt = Date.now() + 4 * 60 * 1000;
+// Google WebRTC live streams expire after about 5 minutes unless extended.
+// https://developers.google.com/nest/device-access/traits/device/camera-live-stream#extendwebrtcstream
+const EXTEND_BEFORE_EXPIRY_MS = 30 * 1000;
+const DEFAULT_SESSION_MS = 5 * 60 * 1000;
+const EXTEND_RETRY_MS = 10 * 1000;
 
-    constructor(public camera: NestCamera, public options: { streamExtensionToken: string, mediaSessionId: string }) {
+function parseExpiresAt(expiresAt: string | undefined) {
+    const time = expiresAt ? Date.parse(expiresAt) : NaN;
+    return Number.isFinite(time) ? time : Date.now() + DEFAULT_SESSION_MS;
+}
+
+class NestRTCSessionControl implements RTCSessionControl {
+    refreshAt: number;
+    extendTimeout: NodeJS.Timeout;
+    ended = false;
+
+    constructor(public camera: NestCamera, public options: { streamExtensionToken: string, mediaSessionId: string, expiresAt?: string }) {
+        this.refreshAt = parseExpiresAt(options.expiresAt) - EXTEND_BEFORE_EXPIRY_MS;
+        this.scheduleExtend();
+    }
+
+    scheduleExtend(delay = Math.max(0, this.refreshAt - Date.now()), retry = false) {
+        clearTimeout(this.extendTimeout);
+        if (this.ended)
+            return;
+        this.extendTimeout = setTimeout(async () => {
+            try {
+                await this.extendSession();
+            }
+            catch (e) {
+                this.camera.console.error('error extending WebRTC stream', e);
+                if (!retry)
+                    this.scheduleExtend(EXTEND_RETRY_MS, true);
+            }
+        }, delay);
     }
 
     async setPlayback(options: { audio: boolean; video: boolean; }): Promise<void> {
@@ -109,21 +140,28 @@ class NestRTCSessionControl implements RTCSessionControl {
     }
 
     async extendSession() {
+        if (this.ended)
+            return;
         const result = await this.camera.provider.authPost(`/devices/${this.camera.nativeId}:executeCommand`, {
             command: `sdm.devices.commands.CameraLiveStream.ExtendWebRtcStream`,
             params: {
-                streamExtensionToken: this.options.streamExtensionToken,
                 mediaSessionId: this.options.mediaSessionId,
             }
         });
 
-        this.options = result.data.results;
-        this.refreshAt = Date.now() + 4 * 60 * 1000;
+        this.options = {
+            ...this.options,
+            ...result.data.results,
+        };
+        this.refreshAt = parseExpiresAt(result.data.results?.expiresAt) - EXTEND_BEFORE_EXPIRY_MS;
+        this.scheduleExtend();
     }
 
     async endSession() {
+        this.ended = true;
+        clearTimeout(this.extendTimeout);
         await this.camera.provider.authPost(`/devices/${this.camera.nativeId}:executeCommand`, {
-            command: "sdm.devices.commands.CameraLiveStream.GenerateWebRtcStream",
+            command: "sdm.devices.commands.CameraLiveStream.StopWebRtcStream",
             params: {
                 mediaSessionId: this.options.mediaSessionId,
             },
@@ -145,6 +183,7 @@ class NestCamera extends ScryptedDeviceBase implements Readme, Camera, VideoCame
     async startRTCSignalingSession(session: RTCSignalingSession): Promise<RTCSessionControl> {
         let mediaSessionId: string;
         let streamExtensionToken: string;
+        let expiresAt: string;
         let _answerSdp: string;
 
         const options = {
@@ -179,10 +218,11 @@ class NestCamera extends ScryptedDeviceBase implements Readme, Camera, VideoCame
                         offerSdp,
                     },
                 });
-                const { answerSdp, mediaSessionId: msid, streamExtensionToken: set } = result.data.results;
+                const { answerSdp, mediaSessionId: msid, streamExtensionToken: set, expiresAt: exp } = result.data.results;
                 _answerSdp = answerSdp;
                 mediaSessionId = msid;
                 streamExtensionToken = set;
+                expiresAt = exp;
 
                 return {
                     sdp: answerSdp,
@@ -204,6 +244,7 @@ class NestCamera extends ScryptedDeviceBase implements Readme, Camera, VideoCame
         return new NestRTCSessionControl(this, {
             mediaSessionId,
             streamExtensionToken,
+            expiresAt,
         });
     }
 
