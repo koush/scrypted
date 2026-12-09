@@ -94,6 +94,19 @@ export class OnvifCameraAPI {
     listenEvents() {
         const ret = new EventEmitter();
 
+        let stopped = false;
+        this.cam.on('eventsError', (error: Error) => {
+            if (stopped)
+                return;
+            stopped = true;
+            // the library only checks for 'event' listeners to decide whether to keep
+            // pulling and resubscribing. removing the listener stops the retry, then
+            // signal the listen loop so it restarts with its normal backoff.
+            this.cam.removeAllListeners('event');
+            if (ret.listenerCount('error'))
+                ret.emit('error', error);
+        });
+
         this.cam.on('event', (event: any, xml: string) => {
             ret.emit('data', xml);
 
