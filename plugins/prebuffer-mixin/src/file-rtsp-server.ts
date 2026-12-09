@@ -68,6 +68,7 @@ export class FileRtspServer extends RtspServer {
                     // this.writeConsole?.log('truncating', truncate);
                 }
                 catch (e) {
+                    fs.close(fd, () => { });
                     throw e;
                 }
             }
