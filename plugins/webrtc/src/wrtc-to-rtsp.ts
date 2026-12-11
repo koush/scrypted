@@ -7,6 +7,7 @@ import sdk, { FFmpegInput, Intercom, MediaObject, MediaStreamUrl, ResponseMediaS
 import { FullIntraRequest } from "../vendor/werift/packages/rtp/src/rtcp/psfb/fullIntraRequest";
 import { logConnectionState, waitClosed, waitConnected, waitIceConnected } from "./peerconnection-util";
 import { startRtpForwarderProcess } from "./rtp-forwarders";
+import { createAudioGateForwarder, startKeyframeRequests } from "./keyframe-audio-gate";
 import { getFFmpegRtpAudioOutputArguments, requiredAudioCodecs, requiredVideoCodec } from "./webrtc-required-codecs";
 import { BundlePolicy, RTCIceCandidate, RTCPeerConnection, RtcpPayloadSpecificFeedback, RTCRtpTransceiver, RtpPacket } from "./werift";
 import { createRawResponse, getWeriftIceServers, isPeerConnectionAlive, logIsLocalIceTransport } from "./werift-util";
@@ -109,6 +110,13 @@ export async function createRTCPeerConnectionSource(options: {
 
             let gotAudio = false;
             let gotVideo = false;
+            // Drop audio that arrives before the first video keyframe, so a sender's
+            // buffered-audio burst can't exhaust ffmpeg's probe window. See keyframe-audio-gate.ts.
+            const forwarder = createAudioGateForwarder({
+                sendAudio: packet => rtspServer.sendTrack(audioTrack, packet, false),
+                sendVideo: packet => rtspServer.sendTrack(videoTrack, packet, false),
+                log: (...args) => console.log(...args),
+            });
 
             const pc = await peerConnection.promise;
             const timeout = setTimeout(() => cleanup(), 2 * 60 * 1000);
@@ -124,7 +132,7 @@ export async function createRTCPeerConnectionSource(options: {
                             gotAudio = true;
                             console.log('first audio packet', Date.now() - timeStart);
                         }
-                        rtspServer.sendTrack(audioTrack, rtp.serialize(), false);
+                        forwarder.audio(rtp);
                     });
                     track.onReceiveRtcp.subscribe(rtp => rtspServer.sendTrack(audioTrack, rtp.serialize(), true));
                 });
@@ -142,14 +150,22 @@ export async function createRTCPeerConnectionSource(options: {
                             const naluTypes = getNaluTypesInNalu(rtp.payload);
                             console.log('video packet types', ...[...naluTypes]);
                         }
-                        rtspServer.sendTrack(videoTrack, rtp.serialize(), false);
+                        forwarder.video({
+                            payload: rtp.payload,
+                            timestamp: rtp.header.timestamp,
+                            marker: rtp.header.marker,
+                            serialize: () => rtp.serialize(),
+                        });
                     });
                     track.onReceiveRtcp.subscribe(rtp => rtspServer.sendTrack(videoTrack, rtp.serialize(), true));
 
                     track.onReceiveRtp.once(() => {
                         clearTimeout(timeout);
                         let firSequenceNumber = 0;
-                        const pictureLossInterval = setInterval(() => {
+                        // request a keyframe right away as well as every 4 s: the audio
+                        // gate falls back after 3 s, so waiting 4 s for the first request
+                        // would lose audio on senders that start mid-GOP.
+                        const stopKeyframeRequests = startKeyframeRequests(() => {
                             // i think this is necessary for older clients like ring
                             // which is really a sip gateway?
                             const fir = new FullIntraRequest({
@@ -171,7 +187,7 @@ export async function createRTCPeerConnectionSource(options: {
                             // triggers a i-frame to be sent, and not the prior FIR request.
                             videoTransceiver.receiver.sendRtcpPLI(track.ssrc!);
                         }, 4000);
-                        waitClosed(pc).then(() => clearInterval(pictureLossInterval));
+                        waitClosed(pc).then(() => stopKeyframeRequests());
                     });
                 });
             };
