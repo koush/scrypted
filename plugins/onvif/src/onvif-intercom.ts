@@ -191,6 +191,9 @@ export class OnvifIntercom implements Intercom {
                     '-ar', defaultMatch.clock.toString(),
                     "-b:a", "64k",
                     '-ac', defaultMatch.channels?.toString() || '1',
+                    // ffmpeg packs several AAC frames per RTP packet by default; some devices
+                    // (e.g. Amcrest AD110) only play the first, which makes talkback stutter.
+                    ...(defaultMatch.codec === 'aac' ? ['-muxdelay', '0'] : []),
                 ],
             }
         });
