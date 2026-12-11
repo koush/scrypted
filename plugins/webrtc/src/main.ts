@@ -1,4 +1,5 @@
 import { AutoenableMixinProvider } from '@scrypted/common/src/autoenable-mixin-provider';
+import { CurrentSlot } from './current-slot';
 import { Deferred } from '@scrypted/common/src/deferred';
 import { timeoutPromise } from '@scrypted/common/src/promise-utils';
 import { legacyGetSignalingSessionOptions } from '@scrypted/common/src/rtc-signaling';
@@ -38,15 +39,17 @@ function delayWorkerExit(f: ReturnType<WebRTCPlugin['createTrackedFork']>) {
 
 class WebRTCMixin extends SettingsMixinDeviceBase<RTCSignalingClient & VideoCamera & RTCSignalingChannel & Intercom> implements RTCSignalingChannel, VideoCamera, Intercom {
     storageSettings = new StorageSettings(this, {});
-    webrtcIntercom: Promise<Intercom>;
+    // Intercom of the latest WebRTC session. A replaced session closing late must not
+    // clear a newer session's intercom (Ring talkback then fails with "not in call").
+    webrtcIntercom = new CurrentSlot<Promise<Intercom>>();
 
     constructor(public plugin: WebRTCPlugin, options: SettingsMixinDeviceOptions<RTCSignalingClient & RTCSignalingChannel & Settings & VideoCamera & Intercom>) {
         super(options);
     }
 
     async startIntercom(media: MediaObject): Promise<void> {
-        if (this.webrtcIntercom) {
-            const intercom = await this.webrtcIntercom;
+        if (this.webrtcIntercom.current) {
+            const intercom = await this.webrtcIntercom.current;
             return intercom.startIntercom(media);
         }
         if (this.mixinDeviceInterfaces.includes(ScryptedInterface.Intercom))
@@ -101,8 +104,8 @@ class WebRTCMixin extends SettingsMixinDeviceBase<RTCSignalingClient & VideoCame
     }
 
     async stopIntercom(): Promise<void> {
-        if (this.webrtcIntercom) {
-            const intercom = await this.webrtcIntercom;
+        if (this.webrtcIntercom.current) {
+            const intercom = await this.webrtcIntercom.current;
             return intercom.stopIntercom();
         }
 
@@ -174,10 +177,10 @@ class WebRTCMixin extends SettingsMixinDeviceBase<RTCSignalingClient & VideoCame
                 maximumCompatibilityMode: this.plugin.storageSettings.values.maximumCompatibilityMode,
             });
 
-            this.webrtcIntercom = getIntercom();
+            const releaseIntercom = this.webrtcIntercom.set(getIntercom());
             const pcc = pcClose();
             pcc.finally(() => {
-                this.webrtcIntercom = undefined;
+                releaseIntercom();
                 delayWorkerExit(result);
             });
 
