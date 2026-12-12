@@ -174,10 +174,13 @@ class WebRTCMixin extends SettingsMixinDeviceBase<RTCSignalingClient & VideoCame
                 maximumCompatibilityMode: this.plugin.storageSettings.values.maximumCompatibilityMode,
             });
 
-            this.webrtcIntercom = getIntercom();
+            const intercom = getIntercom();
+            this.webrtcIntercom = intercom;
             const pcc = pcClose();
             pcc.finally(() => {
-                this.webrtcIntercom = undefined;
+                // a replaced session can close after the new one started; don't clear the new one's intercom.
+                if (this.webrtcIntercom === intercom)
+                    this.webrtcIntercom = undefined;
                 delayWorkerExit(result);
             });
 
