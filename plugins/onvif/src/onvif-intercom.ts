@@ -94,8 +94,11 @@ export class OnvifIntercom implements Intercom {
         }
         this.camera.console.log('backchannel transport', transportDict);
 
-        const availableMatches = audioBackchannel.rtpmaps.filter(rtpmap => rtpmap.ffmpegEncoder);
-        const defaultMatch = audioBackchannel.rtpmaps.find(rtpmap => rtpmap.ffmpegEncoder === 'pcm_mulaw') || audioBackchannel.rtpmaps.find(rtpmap => rtpmap.ffmpegEncoder);
+        // some cameras (ie, Mobotix) advertise the backchannel with a static payload type only
+        // ("m=audio 0 RTP/AVP 0") and no a=rtpmap line. fall back to the rtpmap derived from the m-line.
+        const backchannelRtpmaps = audioBackchannel.rtpmaps.length ? audioBackchannel.rtpmaps : [audioBackchannel.rtpmap];
+        const availableMatches = backchannelRtpmaps.filter(rtpmap => rtpmap.ffmpegEncoder);
+        const defaultMatch = backchannelRtpmaps.find(rtpmap => rtpmap.ffmpegEncoder === 'pcm_mulaw') || backchannelRtpmaps.find(rtpmap => rtpmap.ffmpegEncoder);
 
         if (!defaultMatch)
             throw new Error('no supported codec was found for back channel');
