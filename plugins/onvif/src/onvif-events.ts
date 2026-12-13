@@ -3,6 +3,10 @@ import { OnvifCameraAPI, OnvifEvent } from "./onvif-api";
 import { Destroyable } from "../../rtsp/src/rtsp";
 
 const MOTION_DEBOUNCE_MS = 30000;
+// doorbell ring (binary state) is reset after this long.
+const RING_RESET_MS = 3000;
+// ring events closer together than this are one press.
+const RING_DEDUPE_MS = 2500;
 // once a camera has proven it sends real motion stop events, trust them, and only
 // use this as a failsafe in case a stop is ever dropped.
 const MOTION_FAILSAFE_MS = 8 * 60 * 60 * 1000;
@@ -24,6 +28,72 @@ function isCameraReportedMotion(storage: Storage) {
 function formatStorageTime(storage: Storage, key: string) {
     const time = getStorageTime(storage, key);
     return time ? new Date(time).toLocaleString() : 'Never';
+}
+
+export const MOTION_SOURCE_KEY = 'motionSource';
+export const MOTION_SOURCE_CAMERA = 'Camera Motion (default)';
+export const MOTION_SOURCE_ALARM = 'ONVIF Alarm Profile';
+export const ALARM_PROFILES_KEY = 'alarmProfiles';
+export const ALARM_PROFILES_DEFAULT = 'MxActivitySensor';
+export const ALARM_MOTION_TIMEOUT_KEY = 'alarmMotionTimeout';
+export const ALARM_MOTION_TIMEOUT_DEFAULT = 30;
+
+export interface AlarmProfileMotionOptions {
+    profiles: string[];
+    timeoutMs: number;
+}
+
+// returns the alarm profile options when motion should come from ONVIF VideoSource/Alarm
+// profile events (such as the MOBOTIX MxActivitySensor AI person detector) instead of
+// the camera's plain motion events. returns undefined for the default camera motion.
+export function getAlarmProfileMotionOptions(storage: Storage): AlarmProfileMotionOptions {
+    if (storage.getItem(MOTION_SOURCE_KEY) !== MOTION_SOURCE_ALARM)
+        return;
+    const profiles = (storage.getItem(ALARM_PROFILES_KEY) ?? ALARM_PROFILES_DEFAULT)
+        .split(',')
+        .map(p => p.trim())
+        .filter(p => !!p);
+    const seconds = parseFloat(storage.getItem(ALARM_MOTION_TIMEOUT_KEY)) || ALARM_MOTION_TIMEOUT_DEFAULT;
+    return {
+        profiles,
+        timeoutMs: Math.max(1, seconds) * 1000,
+    };
+}
+
+export function getMotionSourceSettings(storage: Storage): Setting[] {
+    const alarm = storage.getItem(MOTION_SOURCE_KEY) === MOTION_SOURCE_ALARM;
+    const ret: Setting[] = [
+        {
+            subgroup: 'Advanced',
+            key: MOTION_SOURCE_KEY,
+            title: 'Motion Source',
+            description: 'Camera Motion uses the camera\'s ONVIF motion events. ONVIF Alarm Profile ignores those and reports motion only when the camera sends a VideoSource/Alarm event for one of the listed profiles, such as an AI detector.',
+            choices: [MOTION_SOURCE_CAMERA, MOTION_SOURCE_ALARM],
+            value: alarm ? MOTION_SOURCE_ALARM : MOTION_SOURCE_CAMERA,
+        },
+    ];
+    if (alarm) {
+        ret.push(
+            {
+                subgroup: 'Advanced',
+                key: ALARM_PROFILES_KEY,
+                title: 'Alarm Profiles',
+                description: 'Comma separated VideoSource/Alarm profile values that count as motion.',
+                type: 'string',
+                placeholder: ALARM_PROFILES_DEFAULT,
+                value: storage.getItem(ALARM_PROFILES_KEY) ?? ALARM_PROFILES_DEFAULT,
+            },
+            {
+                subgroup: 'Advanced',
+                key: ALARM_MOTION_TIMEOUT_KEY,
+                title: 'Motion Timeout (seconds)',
+                description: 'How long motion stays detected after the last matching alarm event.',
+                type: 'number',
+                value: parseFloat(storage.getItem(ALARM_MOTION_TIMEOUT_KEY)) || ALARM_MOTION_TIMEOUT_DEFAULT,
+            },
+        );
+    }
+    return ret;
 }
 
 export function getMotionMonitorSettings(storage: Storage): Setting[] {
@@ -63,8 +133,11 @@ export function getMotionMonitorSettings(storage: Storage): Setting[] {
 export async function listenEvents(thisDevice: ScryptedDeviceBase, client: OnvifCameraAPI, motionTimeoutMs = MOTION_DEBOUNCE_MS) {
     let motionTimeout: NodeJS.Timeout;
     let binaryTimeout: NodeJS.Timeout;
+    let lastRingAt = 0;
     // when the current motion began (first start since the last stop).
     let motionStartedAt: number;
+    let alarmMotionTimeout: NodeJS.Timeout;
+    const alarmProfileMotion = getAlarmProfileMotionOptions(thisDevice.storage);
 
     const triggerMotion = () => {
         thisDevice.motionDetected = true;
@@ -126,17 +199,76 @@ export async function listenEvents(thisDevice: ScryptedDeviceBase, client: Onvif
     await client.createSubscription();
 
     thisDevice.console.log('listening events');
+    if (alarmProfileMotion)
+        thisDevice.console.log('motion source: ONVIF alarm profiles', alarmProfileMotion.profiles.join(', '), 'timeout', alarmProfileMotion.timeoutMs / 1000, 's');
     const events = client.listenEvents();
+
+    if (alarmProfileMotion) {
+        events.on('onvifEvent', (eventTopic: string, dataValue: any) => {
+            if (!eventTopic?.includes('VideoSource/Alarm'))
+                return;
+            if (typeof dataValue !== 'string' || !alarmProfileMotion.profiles.includes(dataValue))
+                return;
+            thisDevice.console.log('alarm profile motion:', dataValue);
+            thisDevice.motionDetected = true;
+            clearTimeout(alarmMotionTimeout);
+            alarmMotionTimeout = setTimeout(() => thisDevice.motionDetected = false, alarmProfileMotion.timeoutMs);
+            if (thisDevice.interfaces.includes(ScryptedInterface.ObjectDetector)) {
+                const d: ObjectsDetected = {
+                    timestamp: Date.now(),
+                    detections: [
+                        {
+                            score: 1,
+                            className: 'person',
+                        }
+                    ]
+                };
+                thisDevice.onDeviceEvent(ScryptedInterface.ObjectDetector, d);
+            }
+        });
+    }
+
     events.on('event', (event, className) => {
+        if (alarmProfileMotion
+            && (event === OnvifEvent.MotionBuggy || event === OnvifEvent.MotionStart || event === OnvifEvent.MotionStop)) {
+            // motion comes only from the alarm profile events. keep the monitoring timestamps.
+            if (event === OnvifEvent.MotionStart)
+                thisDevice.storage.setItem(LAST_MOTION_START, Date.now().toString());
+            else if (event === OnvifEvent.MotionStop)
+                thisDevice.storage.setItem(LAST_MOTION_STOP, Date.now().toString());
+            return;
+        }
         if (event === OnvifEvent.MotionBuggy) {
             // some onvif cameras have motion with no associated motion end event.
             triggerMotion();
             return;
         }
         if (event === OnvifEvent.BinaryRingEvent) {
-            thisDevice.binaryState = true;
+            // a ring is momentary. reset quickly so every press is reported,
+            // and if a ring is still active, toggle so the new press is a new event.
+            const now = Date.now();
+            const duplicate = now - lastRingAt < RING_DEDUPE_MS;
+            lastRingAt = now;
+            if (duplicate && thisDevice.binaryState) {
+                // cameras like the mobotix t26 send several alarm events per press
+                // (CameraBellButton, then Ring ~1 s later). treat them as one press.
+                clearTimeout(binaryTimeout);
+                binaryTimeout = setTimeout(() => thisDevice.binaryState = false, RING_RESET_MS);
+                return;
+            }
             clearTimeout(binaryTimeout);
-            binaryTimeout = setTimeout(() => thisDevice.binaryState = false, motionTimeoutMs);
+            const ring = () => {
+                thisDevice.binaryState = true;
+                binaryTimeout = setTimeout(() => thisDevice.binaryState = false, RING_RESET_MS);
+            };
+            if (thisDevice.binaryState) {
+                // let the false state propagate before ringing again.
+                thisDevice.binaryState = false;
+                binaryTimeout = setTimeout(ring, 500);
+            }
+            else {
+                ring();
+            }
             return;
         }
 
@@ -177,6 +309,7 @@ export async function listenEvents(thisDevice: ScryptedDeviceBase, client: Onvif
         destroy() {
             clearTimeout(binaryTimeout);
             clearTimeout(motionTimeout);
+            clearTimeout(alarmMotionTimeout);
             try {
                 client.unsubscribe();
             }
