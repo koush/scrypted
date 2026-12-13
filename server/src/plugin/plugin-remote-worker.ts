@@ -3,6 +3,7 @@ import child_process from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { install as installSourceMapSupport } from 'source-map-support';
+import { pathToFileURL } from 'url';
 import worker_threads from 'worker_threads';
 import { utilizesClusterForkWorker } from '../cluster/cluster-labels';
 import { getScryptedClusterMode, setupCluster } from '../cluster/cluster-setup';
@@ -396,7 +397,7 @@ export function startPluginRemote(mainFilename: string, pluginId: string, peerSe
 
                 if (isModule) {
                     process.env.SCRYPTED_SDK_ES_MODULE = __filename;
-                    const module = await import(mainNodeJsOnFilesystem);
+                    const module = await import(pathToFileURL(mainNodeJsOnFilesystem).href);
                     params.module.exports = module;
                 }
                 else if (sdkVersion) {
