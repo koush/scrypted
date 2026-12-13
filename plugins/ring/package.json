@@ -44,7 +44,7 @@
       "got": "11.8.6",
       "socket.io-client": "^2.5.0"
    },
-   "version": "0.0.147",
+   "version": "0.0.148",
    "devDependencies": {
       "@types/node": "^26.6.6"
    }
