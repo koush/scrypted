@@ -35,6 +35,13 @@ export function createCameraStorageSettings(device: StorageSettingsDevice) {
             type: 'boolean',
             defaultValue: true,
         },
+        disableSecureVideo: {
+            title: 'Disable HomeKit Secure Video',
+            subgroup: 'Pairing',
+            description: 'Advertise this camera to HomeKit as a streaming camera without HomeKit Secure Video recording. The camera motion sensor is still exposed, so the Home app can send motion notifications without HomeKit Secure Video. Changing this setting will reset the accessory pairing and reload the HomeKit plugin. The device must be re-paired.',
+            type: 'boolean',
+            defaultValue: false,
+        },
         hasWarnedBridgedCamera: {
             description: 'Setting to warn user that bridged cameras are bad.',
             type: 'boolean',
@@ -69,6 +76,11 @@ export class CameraMixin extends HomekitMixin<Readme & VideoCamera> implements R
 
         this.cameraStorageSettings.settings.secureVideo3.onPut = (oldValue, newValue) => {
             this.storageSettings.values.resetAccessory = 'RESET';
+        }
+
+        this.cameraStorageSettings.settings.disableSecureVideo.onPut = (oldValue, newValue) => {
+            if (!!oldValue !== !!newValue)
+                this.storageSettings.values.resetAccessory = 'RESET';
         }
     }
 

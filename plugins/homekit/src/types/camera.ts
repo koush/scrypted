@@ -26,7 +26,11 @@ addSupportedType({
         const console = deviceManager.getMixinConsole(device.id, undefined);
         const storage = deviceManager.getMixinStorage(device.id, undefined);
         const cameraStorage = createCameraStorageSettings({ storage, onDeviceEvent: undefined });
-        const secureVideo3 = cameraStorage.values.secureVideo3;
+        // streaming only camera: no HomeKit Secure Video recording, but keep the motion sensor
+        // so the Home app can still send (non HKSV) camera motion notifications.
+        const disableSecureVideo = !!cameraStorage.values.disableSecureVideo;
+        const secureVideo3 = cameraStorage.values.secureVideo3 && !disableSecureVideo;
+        const hasMotionSensor = device.interfaces.includes(ScryptedInterface.MotionSensor);
         const twoWayAudio = device.interfaces?.includes(ScryptedInterface.Intercom);
 
         const forceOpus = FORCE_OPUS;
@@ -110,7 +114,9 @@ addSupportedType({
 
         const accessory = makeAccessory(device, homekitPlugin);
 
-        const isRecordingEnabled = device.interfaces.includes(ScryptedInterface.MotionSensor);
+        const isRecordingEnabled = hasMotionSensor && !disableSecureVideo;
+        if (disableSecureVideo)
+            console.log('HomeKit Secure Video disabled for this camera. Exposing a streaming camera' + (hasMotionSensor ? ' with a motion sensor.' : '.'));
 
         let configuration: CameraRecordingConfiguration;
         const openRecordingStreams = new Map<number, AsyncGenerator<RecordingPacket>>();
@@ -212,7 +218,7 @@ addSupportedType({
                     delegate: recordingDelegate,
                 },
                 sensors: {
-                    motion: isRecordingEnabled,
+                    motion: isRecordingEnabled || (disableSecureVideo && hasMotionSensor),
                 },
             });
 
@@ -225,7 +231,7 @@ addSupportedType({
             // logSecureVideoRequests(accessory, controller, console);
         }
 
-        if (controller.motionService && isRecordingEnabled) {
+        if (controller.motionService && (isRecordingEnabled || disableSecureVideo)) {
             const motionDevice = device;
             if (!motionDevice) {
                 return;
@@ -254,7 +260,10 @@ addSupportedType({
                     });
             }
 
-            if (!device.interfaces.includes(ScryptedInterface.OnOff)) {
+            if (!recordingManagement) {
+                // no recording management service (secure video disabled).
+            }
+            else if (!device.interfaces.includes(ScryptedInterface.OnOff)) {
                 persistBooleanCharacteristic(recordingManagement.operatingModeService, Characteristic.CameraOperatingModeIndicator);
             }
             else {
