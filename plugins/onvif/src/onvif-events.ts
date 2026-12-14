@@ -60,6 +60,16 @@ export function getAlarmProfileMotionOptions(storage: Storage): AlarmProfileMoti
     };
 }
 
+// an alarm profile value may name several profiles at once, such as
+// "MxActivitySensor,ObjRec". match if any of them is one of the configured profiles.
+export function matchesAlarmProfile(dataValue: any, profiles: string[]) {
+    if (typeof dataValue !== 'string')
+        return false;
+    const wanted = profiles.map(p => p.toLowerCase());
+    return dataValue.split(/[\s,]+/)
+        .some(token => token && wanted.includes(token.toLowerCase()));
+}
+
 export function getMotionSourceSettings(storage: Storage): Setting[] {
     const alarm = storage.getItem(MOTION_SOURCE_KEY) === MOTION_SOURCE_ALARM;
     const ret: Setting[] = [
@@ -207,8 +217,10 @@ export async function listenEvents(thisDevice: ScryptedDeviceBase, client: Onvif
         events.on('onvifEvent', (eventTopic: string, dataValue: any) => {
             if (!eventTopic?.includes('VideoSource/Alarm'))
                 return;
-            if (typeof dataValue !== 'string' || !alarmProfileMotion.profiles.includes(dataValue))
+            if (!matchesAlarmProfile(dataValue, alarmProfileMotion.profiles)) {
+                thisDevice.console.log('alarm profile ignored:', dataValue);
                 return;
+            }
             thisDevice.console.log('alarm profile motion:', dataValue);
             thisDevice.motionDetected = true;
             clearTimeout(alarmMotionTimeout);
