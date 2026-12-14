@@ -264,9 +264,9 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         super();
 
         this.converters = [
-            [ScryptedMimeTypes.LocalUrl, ScryptedMimeTypes.Url],
-            [ScryptedMimeTypes.PushEndpoint, ScryptedMimeTypes.Url],
-            ['*/*', ScryptedMimeTypes.ServerId],
+            [ScryptedMimeTypes.LocalUrl, ScryptedMimeTypes.Url, false],
+            [ScryptedMimeTypes.PushEndpoint, ScryptedMimeTypes.Url, false],
+            ['*/*', ScryptedMimeTypes.ServerId, false],
         ];
         // legacy cleanup
         this.fromMimeType = undefined;
