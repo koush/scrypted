@@ -556,6 +556,15 @@ class ObjectDetectionMixin extends SettingsMixinDeviceBase<VideoCamera & Camera 
     // determine zones of the objects, if configured.
     if (!detection.detections)
       return [];
+    // The zone polygons and their settings are constant for this frame, so
+    // normalize and resolve them once instead of once per detection.
+    const zones = Object.entries(this.zones).map(([zone, value]) => {
+      const zoneValue = fixLegacyClipPath(value);
+      const zoneInfo = this.zoneInfos[zone];
+      const exclusion = zoneInfo?.filterMode ? zoneInfo.filterMode === 'exclude' : zoneInfo?.exclusion;
+      const classes = zoneInfo?.classes?.length ? zoneInfo.classes : this.model?.classes || [];
+      return { zone, zoneValue, zoneInfo, exclusion, classes };
+    });
     let copy = detection.detections.slice();
     for (const o of detection.detections) {
       if (!o.boundingBox)
@@ -569,8 +578,7 @@ class ObjectDetectionMixin extends SettingsMixinDeviceBase<VideoCamera & Camera 
         included = true;
       else
         o.zones = [];
-      for (let [zone, zoneValue] of Object.entries(this.zones)) {
-        zoneValue = fixLegacyClipPath(zoneValue);
+      for (const { zone, zoneValue, zoneInfo, exclusion, classes } of zones) {
         if (zoneValue.length < 3) {
           // this.console.warn(zone, 'Zone is unconfigured, skipping.');
           continue;
@@ -580,8 +588,6 @@ class ObjectDetectionMixin extends SettingsMixinDeviceBase<VideoCamera & Camera 
         if (!this.hasMotionType && o.className === 'motion')
           continue;
 
-        const zoneInfo = this.zoneInfos[zone];
-        const exclusion = zoneInfo?.filterMode ? zoneInfo.filterMode === 'exclude' : zoneInfo?.exclusion;
         // track if there are any inclusion zones
         if (!exclusion && !included && zoneInfo?.filterMode !== 'observe')
           included = false;
@@ -594,7 +600,6 @@ class ObjectDetectionMixin extends SettingsMixinDeviceBase<VideoCamera & Camera 
           match = polygonIntersectsBoundingBox(zoneValue, box);
         }
 
-        const classes = zoneInfo?.classes?.length ? zoneInfo?.classes : this.model?.classes || [];
         if (match && classes.length) {
           match = classes.includes(o.className);
         }

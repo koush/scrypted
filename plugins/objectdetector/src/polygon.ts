@@ -83,12 +83,81 @@ export function polygonIntersectsBoundingBox(polygon: ClipPath, boundingBox: Bou
 }
 
 /**
+ * Checks if a line segment enters the open interior of a bounding box.
+ * Touching the box boundary does not count.
+ */
+function segmentIntersectsBoxInterior(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    [x, y, w, h]: BoundingBox
+): boolean {
+    const right = x + w;
+    const bottom = y + h;
+
+    // Reject segments whose bounds do not overlap the box interior.
+    if (Math.max(x1, x2) <= x || Math.min(x1, x2) >= right ||
+        Math.max(y1, y2) <= y || Math.min(y1, y2) >= bottom)
+        return false;
+
+    // Clip the segment to the box with Liang-Barsky. The clip interval only
+    // needs to be non-empty, so open bounds are compared strictly.
+    let tMin = 0;
+    let tMax = 1;
+
+    const dx = x2 - x1;
+    if (dx === 0) {
+        if (!(x < x1 && x1 < right))
+            return false;
+    }
+    else {
+        let a = (x - x1) / dx;
+        let b = (right - x1) / dx;
+        if (a > b)
+            [a, b] = [b, a];
+        if (a >= tMax || b <= tMin)
+            return false;
+        tMin = Math.max(tMin, a);
+        tMax = Math.min(tMax, b);
+    }
+
+    const dy = y2 - y1;
+    if (dy === 0) {
+        if (!(y < y1 && y1 < bottom))
+            return false;
+    }
+    else {
+        let a = (y - y1) / dy;
+        let b = (bottom - y1) / dy;
+        if (a > b)
+            [a, b] = [b, a];
+        if (a >= tMax || b <= tMin)
+            return false;
+        tMin = Math.max(tMin, a);
+        tMax = Math.min(tMax, b);
+    }
+
+    return true;
+}
+
+/**
  * Checks if a polygon completely contains a bounding box
  */
 export function polygonContainsBoundingBox(polygon: ClipPath, boundingBox: BoundingBox): boolean {
-    // Check if all corners of the bounding box are inside the polygon
-    const boxPoints = boundingBoxToPoints(boundingBox);
-    return boxPoints.every(point => pointInPolygon(point, polygon));
+    // Checking only the box corners is wrong for concave polygons: a notch can
+    // pass through the box while all four corners remain inside the polygon.
+    // If no polygon edge crosses the box interior, the whole interior lies on
+    // one side of the polygon boundary, so a single point test decides it.
+    const [x, y, w, h] = boundingBox;
+    for (let i = 0; i < polygon.length; i++) {
+        const [x1, y1] = polygon[i];
+        const [x2, y2] = polygon[(i + 1) % polygon.length];
+        if (segmentIntersectsBoxInterior(x1, y1, x2, y2, boundingBox))
+            return false;
+    }
+
+    return pointInPolygon([x + w / 2, y + h / 2], polygon);
 }
 
 
