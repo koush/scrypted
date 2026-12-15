@@ -690,6 +690,7 @@ export class UnifiProtect extends ScryptedDeviceBase implements Settings, Device
             };
             resetWsTimeout();
 
+            this.api.removeAllListeners('message');
             this.api.on('message', message => {
                 resetWsTimeout();
                 this.listener(message);

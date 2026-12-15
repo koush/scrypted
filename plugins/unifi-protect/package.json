@@ -1,6 +1,6 @@
 {
    "name": "@scrypted/unifi-protect",
-   "version": "0.1.7",
+   "version": "0.1.8",
    "description": "Unifi Protect Plugin for Scrypted",
    "author": "Scrypted",
    "license": "Apache",
@@ -42,7 +42,7 @@
       "@scrypted/common": "file:../../common",
       "@scrypted/sdk": "file:../../sdk",
       "axios": "^1.12.2",
-      "unifi-protect": "^4.27.5",
+      "unifi-protect": "^4.29.0",
       "ws": "^8.18.3"
    }
 }
