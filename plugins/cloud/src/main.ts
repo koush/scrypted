@@ -1069,18 +1069,16 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                     // npm cloudflared package kinda sucks.
                     process.chdir(cloudflareD);
 
-                    let tunnelUrl: string
-
-                    const args: any = {};
+                    let tunnelUrl: string;
+                    let cloudflareTunnel: cloudflared.Tunnel;
                     if (this.storageSettings.values.cloudflaredTunnelToken) {
                         this.log.a('Cloudflare tunnel tokens are no longer supported. Please use the new Cloudflare Tunnel Custom Domain option.');
                         tunnelUrl = `https://127.0.0.1:${this.storageSettings.values.securePort}`;
-                        args['run'] = null;
-                        args['--token'] = this.storageSettings.values.cloudflaredTunnelToken;
+                        cloudflareTunnel = cloudflared.Tunnel.withToken(this.storageSettings.values.cloudflaredTunnelToken);
                     }
                     else {
                         tunnelUrl = `http://127.0.0.1:${quickTunnelPort}`;
-                        args['--url'] = tunnelUrl;
+                        cloudflareTunnel = cloudflared.Tunnel.quick(tunnelUrl);
                     }
 
                     // if error messages are detected after 10 minutes from tunnel attempt start,
@@ -1089,8 +1087,9 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                     const tunnelStart = Date.now();
                     const deferred = new Deferred<string>();
 
-                    const cloudflareTunnel = cloudflared.tunnel(args);
-                    deferred.resolvePromise(cloudflareTunnel.url);
+                    const urlDeferred = new Deferred<string>();
+                    cloudflareTunnel.on('url', url => urlDeferred.resolve(url));
+                    deferred.resolvePromise(urlDeferred.promise);
 
                     const processData = (string: string) => {
                         const lines = string.split('\n');
@@ -1102,7 +1101,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                                 || line.includes('Failed to get tunnel'))
                                 && (deferred.finished || Date.now() - tunnelStart > tenMinutesMs)) {
                                 this.console.warn('Cloudflare registration failure detected. Terminating.');
-                                cloudflareTunnel.child.kill();
+                                cloudflareTunnel.process.kill();
                             }
                             const match = /config=(".*?}")/gm.exec(line)
                             if (match) {
@@ -1125,20 +1124,20 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                         }
                     };
 
-                    cloudflareTunnel.child.stdout.on('data', data => {
+                    cloudflareTunnel.process.stdout.on('data', data => {
                         const d = data.toString();
                         this.console.log(d);
                         processData(d);
                     });
-                    cloudflareTunnel.child.stderr.on('data', data => {
+                    cloudflareTunnel.process.stderr.on('data', data => {
                         const d = data.toString();
                         this.console.error(d);
                         processData(d);
                     });
 
-                    cloudflareTunnel.child.on('exit', () => deferred.resolve(undefined));
+                    cloudflareTunnel.process.on('exit', () => deferred.resolve(undefined));
                     try {
-                        this.cloudflareTunnel = await Promise.any([deferred.promise, cloudflareTunnel.url]);
+                        this.cloudflareTunnel = await Promise.any([deferred.promise, urlDeferred.promise]);
                         this.updateExternalAddresses();
                         if (!this.cloudflareTunnel)
                             throw new Error('cloudflared exited, the provided cloudflare tunnel token may be invalid.')
@@ -1150,7 +1149,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                     this.console.log(`cloudflare url mapped ${this.cloudflareTunnel} to ${tunnelUrl}`);
                     return {
                         url: deferred.promise,
-                        child: cloudflareTunnel.child,
+                        child: cloudflareTunnel.process,
                     };
                 }, {
                     startingDelay: 60000,
