@@ -108,6 +108,15 @@ export class HomeKitPlugin extends ScryptedDeviceBase implements MixinProvider, 
                 }
             }
         },
+        directConnections: {
+            group: 'Network',
+            title: 'Direct Viewer Addresses',
+            description: 'Start video without waiting for initial RTCP from these direct clients. Use stable local addresses only. Exclude Home Hubs and remove a client if video stalls.',
+            type: 'string',
+            multiple: true,
+            combobox: true,
+            onGet: async () => ({ choices: [...this.seenConnections] }),
+        },
         lastKnownHomeHub: {
             hide: true,
             description: 'The last home hub to request a recording. Internally used to determine if a streaming request is coming from remote wifi.',

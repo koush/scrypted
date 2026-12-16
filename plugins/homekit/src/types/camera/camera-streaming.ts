@@ -20,6 +20,7 @@ import { getDebugMode } from './camera-debug-mode-storage';
 import { createReturnAudioSdp } from './camera-return-audio';
 import { startCameraStreamFfmpeg } from './camera-streaming-ffmpeg';
 import { CameraStreamingSession } from './camera-streaming-session';
+import { shouldWaitForVideoRtcp } from './initial-rtcp';
 import { getStreamingConfiguration } from './camera-utils';
 
 const { mediaManager } = sdk;
@@ -33,7 +34,8 @@ async function getPort(socketType: SocketType, address: string): Promise<{ socke
 export function createCameraStreamingDelegate(device: ScryptedDevice & VideoCamera & VideoCameraConfiguration & Camera & Intercom,
     console: Console,
     storage: Storage,
-    homekitPlugin: HomeKitPlugin) {
+    homekitPlugin: HomeKitPlugin,
+    getController: () => CameraController | undefined) {
     const sessions = new Map<string, CameraStreamingSession>();
     const twoWayAudio = device.interfaces?.includes(ScryptedInterface.Intercom);
 
@@ -221,7 +223,9 @@ export function createCameraStreamingDelegate(device: ScryptedDevice & VideoCame
             } = await getStreamingConfiguration(device, forceSlowConnection, storage, request)
 
             const hasHomeHub = !!homekitPlugin.storageSettings.values.lastKnownHomeHub;
-            const waitRtcp = forceSlowConnection || isLowBandwidth || !hasHomeHub;
+            const waitRtcp = shouldWaitForVideoRtcp(session.prepareRequest, getController(),
+                homekitPlugin.storageSettings.values.directConnections,
+                { forceSlowConnection, isLowBandwidth, isWatch, hasHomeHub });
             if (waitRtcp) {
                 console.log('Will wait for initial RTCP packet.', {
                     isHomeHub: forceSlowConnection,

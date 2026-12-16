@@ -196,7 +196,8 @@ addSupportedType({
             };
         }
 
-        const delegate = createCameraStreamingDelegate(device, console, storage, homekitPlugin);
+        const delegate = createCameraStreamingDelegate(device, console, storage, homekitPlugin,
+            (): CameraController => controller instanceof CameraController ? controller : undefined);
 
         const controller = secureVideo3
             ? createSecureVideoController(accessory, delegate.handleSnapshotRequest, console, recordingDelegate,
