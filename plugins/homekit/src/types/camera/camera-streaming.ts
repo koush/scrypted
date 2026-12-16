@@ -5,12 +5,10 @@ import { ProtectionProfileAes128CmHmacSha1_80 } from '@koush/werift-src/packages
 import { SrtcpSession } from '@koush/werift-src/packages/rtp/src/srtp/srtcp';
 import { SrtpSession } from '@koush/werift-src/packages/rtp/src/srtp/srtp';
 import { bindUdp, closeQuiet, listenZeroSingleClient } from '@scrypted/common/src/listen-cluster';
-import { timeoutPromise } from '@scrypted/common/src/promise-utils';
 import { RtspServer } from '@scrypted/common/src/rtsp-server';
 import { addTrackControls, parseSdp } from '@scrypted/common/src/sdp-utils';
 import sdk, { Camera, FFmpegInput, Intercom, MediaStreamFeedback, RequestMediaStreamOptions, ScryptedDevice, ScryptedInterface, ScryptedMimeTypes, VideoCamera, VideoCameraConfiguration } from '@scrypted/sdk';
 import dgram, { SocketType } from 'dgram';
-import { once } from 'events';
 import os from 'os';
 import { getScryptedServerAddress, getScryptedServerAddresses } from '../../address-override';
 import { AudioStreamingCodecType, CameraController, CameraStreamingDelegate, PrepareStreamCallback, PrepareStreamRequest, PrepareStreamResponse, StartStreamRequest, StreamRequestCallback, StreamRequestTypes, StreamingRequest } from '../../hap';
@@ -19,7 +17,7 @@ import { createSnapshotHandler } from '../camera/camera-snapshot';
 import { getDebugMode } from './camera-debug-mode-storage';
 import { createReturnAudioSdp } from './camera-return-audio';
 import { startCameraStreamFfmpeg } from './camera-streaming-ffmpeg';
-import { CameraStreamingSession } from './camera-streaming-session';
+import { CameraStreamingSession, prepareVideoRtcp } from './camera-streaming-session';
 import { getStreamingConfiguration } from './camera-utils';
 
 const { mediaManager } = sdk;
@@ -136,6 +134,7 @@ export function createCameraStreamingDelegate(device: ScryptedDevice & VideoCame
                 audiossrc,
                 videoReturn,
                 audioReturn,
+                startVideoRtcpWait: prepareVideoRtcp(videoReturn, request.targetAddress, console),
                 videoReturnRtcpReady: undefined,
             };
 
@@ -222,20 +221,14 @@ export function createCameraStreamingDelegate(device: ScryptedDevice & VideoCame
 
             const hasHomeHub = !!homekitPlugin.storageSettings.values.lastKnownHomeHub;
             const waitRtcp = forceSlowConnection || isLowBandwidth || !hasHomeHub;
-            if (waitRtcp) {
+            session.videoReturnRtcpReady = session.startVideoRtcpWait(waitRtcp);
+            if (session.videoReturnRtcpReady) {
                 console.log('Will wait for initial RTCP packet.', {
                     isHomeHub: forceSlowConnection,
                     isLowBandwidth,
                     hasHomeHub,
                 });
             }
-
-            const videoReturnRtcpReady = waitRtcp
-                ? timeoutPromise(1000, once(session.videoReturn, 'message')).catch(() => {
-                    console.warn('Video RTCP Packet timed out. There may be a network (routing/firewall) issue preventing the Apple device sending UDP packets back to Scrypted.');
-                })
-                : undefined;
-            session.videoReturnRtcpReady = videoReturnRtcpReady;
 
             console.log({
                 isLowBandwidth,
