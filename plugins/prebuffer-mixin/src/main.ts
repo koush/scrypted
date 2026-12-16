@@ -940,6 +940,11 @@ class PrebufferSession {
 
     const session = await this.parserSessionPromise;
 
+    // An active client can request a stream just before its idle deadline.
+    // Give RTSP setup a full timeout without counting a socket that may never connect.
+    if (!startedParserSession && options?.refresh !== false && this.inactivityTimeout)
+      this.inactivityCheck(session, true);
+
     let requestedPrebuffer = options?.prebuffer;
     // if no prebuffer was requested, try to find a sync frame in the prebuffer.
     // also do this if this request initiated the prebuffer: so, an explicit request for 0 prebuffer
