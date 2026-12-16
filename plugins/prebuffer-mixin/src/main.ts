@@ -1,7 +1,7 @@
 import { AutoenableMixinProvider } from '@scrypted/common/src/autoenable-mixin-provider';
 import { ListenZeroSingleClientTimeoutError, closeQuiet, listenZeroSingleClient } from '@scrypted/common/src/listen-cluster';
 import { readLength } from '@scrypted/common/src/read-stream';
-import { H264_NAL_TYPE_IDR, H264_NAL_TYPE_SPS, createRtspParser, findH264NaluType } from '@scrypted/common/src/rtp-codec';
+import { H264_NAL_TYPE_IDR, H264_NAL_TYPE_PPS, H264_NAL_TYPE_SPS, createRtspParser, findH264NaluType, getStartedH264NaluTypes } from '@scrypted/common/src/rtp-codec';
 import { RtspServer, RtspTrack, listenSingleRtspClient } from '@scrypted/common/src/rtsp-server';
 import { addTrackControls, getSpsPps, parseSdp } from '@scrypted/common/src/sdp-utils';
 import { SettingsMixinDeviceBase, SettingsMixinDeviceOptions } from "@scrypted/common/src/settings-mixin";
@@ -41,6 +41,34 @@ interface PrebufferStreamChunk extends StreamChunk {
 }
 
 type PrebufferParsers = 'rtsp';
+
+// Start live playback at the newest IDR with its own in-band parameter sets.
+// Keep the original packets, including every fragment from the IDR onwards.
+function latestH264SyncFrame(chunks: StreamChunk[]) {
+  let foundIdr = false;
+  let foundPps = false;
+  for (let i = chunks.length - 1; i >= 0; i--) {
+    if (chunks[i].type !== 'h264')
+      continue;
+    const types = getStartedH264NaluTypes(chunks[i]);
+    if (types.has(H264_NAL_TYPE_IDR)) {
+      foundIdr = true;
+      foundPps = false;
+    }
+    else if (types.has(1)) { // non-IDR slice
+      foundIdr = false;
+    }
+    if (!foundIdr)
+      continue;
+    if (types.has(H264_NAL_TYPE_PPS))
+      foundPps = true;
+    if (types.has(H264_NAL_TYPE_SPS)) {
+      if (foundPps)
+        return chunks.slice(i);
+      foundIdr = false;
+    }
+  }
+}
 
 class PrebufferSession {
 
@@ -811,6 +839,7 @@ class PrebufferSession {
 
   async handleRebroadcasterClient(options: {
     findSyncFrame: boolean,
+    preferLatestH264?: boolean,
     isActiveClient: boolean,
     session: ParserSession<PrebufferParsers>,
     socketPromise: Promise<Duplex>,
@@ -916,7 +945,8 @@ class PrebufferSession {
     else {
       const parser = this.parsers['rtsp'];
       const filtered = prebufferContainer.filter(pb => pb.time >= now - requestedPrebuffer);
-      let availablePrebuffers = parser.findSyncFrame(filtered);
+      const latest = options.preferLatestH264 ? latestH264SyncFrame(filtered) : undefined;
+      let availablePrebuffers = latest ?? parser.findSyncFrame(filtered);
       if (!availablePrebuffers) {
         this.console.warn('Unable to find sync frame in rtsp prebuffer.');
         availablePrebuffers = [];
@@ -1069,6 +1099,7 @@ class PrebufferSession {
 
     this.handleRebroadcasterClient({
       findSyncFrame,
+      preferLatestH264: options?.destinationType === '@scrypted/homekit' && options.prebuffer === undefined && videoCodec === 'h264',
       isActiveClient,
       requestedPrebuffer,
       socketPromise,
