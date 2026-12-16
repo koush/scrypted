@@ -1,6 +1,4 @@
-import { sleep } from "@scrypted/common/src/sleep";
 import sdk, { AudioSensor, Camera, Intercom, Logger, MotionSensor, ScryptedDevice, ScryptedInterface, VideoCamera } from "@scrypted/sdk";
-import throttle from "lodash/throttle";
 import { ResourceRequestReason, SnapshotRequest, SnapshotRequestCallback } from "../../hap";
 import type { HomeKitPlugin } from "../../main";
 
@@ -30,26 +28,33 @@ export function createSnapshotHandler(device: ScryptedDevice & VideoCamera & Cam
 
     homekitPlugin.snapshotThrottles.set(device.id, takePicture);
 
+    // A periodic refresh can arrive while Home is still requesting the event image.
+    // Keep at most one capture per camera and never serve a cached image to an event.
+    let latest: { width: number, height: number, image: Promise<Buffer> };
+
     async function handleSnapshotRequest(request: SnapshotRequest, callback: SnapshotRequestCallback) {
         try {
-            // non zero reason is for homekit secure video... or something else.
-            if (request.reason) {
-                console.log('snapshot requested for reason:', request.reason);
-                callback(null, await takePicture(request));
+            const { width, height, reason } = request;
+            if (reason === ResourceRequestReason.PERIODIC && latest?.width === width && latest.height === height) {
+                callback(null, await latest.image);
                 return;
             }
 
-            // console.log(device.name, 'snapshot request', request);
-
-            // an idle Home.app will hit this endpoint every 10 seconds, and slow requests bog up the entire app.
-            // avoid slow requests by prefetching every 9 seconds.
-
-            // snapshots are requested em masse, so trigger them rather than wait for home to
-            // fetch everything serially.
-            // this call is not a bug, to force lodash to take a picture on the trailing edge,
-            // throttle must be called twice.
-
-            callback(null, await takePicture(request));
+            const capture = { width, height, image: takePicture(request) };
+            latest = capture;
+            const clear = () => {
+                if (latest === capture)
+                    latest = undefined;
+            };
+            setTimeout(clear, 1000).unref();
+            if (reason === ResourceRequestReason.EVENT) {
+                console.log('snapshot requested for reason:', reason);
+                capture.image.catch(clear);
+            }
+            else {
+                capture.image.then(clear, clear);
+            }
+            callback(null, await capture.image);
         }
         catch (e) {
             console.error('snapshot error', e);
