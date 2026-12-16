@@ -100,7 +100,7 @@ class ReolinkCameraPirSensor extends ScryptedDeviceBase implements OnOff {
     }
 }
 
-class ReolinkCamera extends RtspSmartCamera implements Camera, DeviceProvider, Reboot, Intercom, ObjectDetector, PanTiltZoom, Sleep, VideoTextOverlays {
+export class ReolinkCamera extends RtspSmartCamera implements Camera, DeviceProvider, Reboot, Intercom, ObjectDetector, PanTiltZoom, Sleep, VideoTextOverlays {
     client: ReolinkCameraClient;
     clientWithToken: ReolinkCameraClient;
     onvifClient: OnvifCameraAPI;
@@ -808,23 +808,39 @@ class ReolinkCamera extends RtspSmartCamera implements Camera, DeviceProvider, R
         return super.createVideoStream(vso);
     }
 
-    async getConstructedVideoStreamOptions(): Promise<UrlMediaStreamOptions[]> {
+    private streamMetadata: { client: ReolinkCameraClient, expires: number, deviceInfo: DevInfo, encoderConfig: Enc };
+
+    private async getStreamMetadata() {
+        const client = this.getClient();
+        const cached = this.streamMetadata;
+        if (cached?.client === client && Date.now() < cached.expires)
+            return cached;
+
         let deviceInfo: DevInfo;
         try {
-            const client = this.getClient();
             deviceInfo = await client.getDeviceInfo();
-        } catch (e) {
+        }
+        catch (e) {
             this.console.error("Unable to gather device information.", e);
         }
 
         let encoderConfig: Enc;
         try {
-            const client = this.getClient();
             encoderConfig = await client.getEncoderConfiguration();
-        } catch (e) {
+        }
+        catch (e) {
             this.console.error("Codec query failed. Falling back to known defaults.", e);
         }
 
+        // A failed probe must not pin the fallback H.264 stream ID.
+        const main = encoderConfig?.mainStream;
+        if (client === this.client && deviceInfo?.model && main?.width && main.height && main.vType)
+            this.streamMetadata = { client, expires: Date.now() + 30_000, deviceInfo, encoderConfig };
+        return { deviceInfo, encoderConfig };
+    }
+
+    async getConstructedVideoStreamOptions(): Promise<UrlMediaStreamOptions[]> {
+        const { deviceInfo, encoderConfig } = await this.getStreamMetadata();
         const rtspChannel = this.getRtspChannel();
         const channel = (rtspChannel + 1).toString().padStart(2, '0');
 
@@ -980,6 +996,7 @@ class ReolinkCamera extends RtspSmartCamera implements Camera, DeviceProvider, R
 
     async putSetting(key: string, value: string) {
         this.client = undefined;
+        this.streamMetadata = undefined;
         if (this.storageSettings.keys[key]) {
             await this.storageSettings.putSetting(key, value);
         }
