@@ -16,7 +16,9 @@ export class BufferHost extends ScryptedDeviceBase implements HttpRequestHandler
 
     constructor(public secure: boolean) {
         super(secure ? 'https' : 'http');
-        this.converters = [['*/*', secure ? ScryptedMimeTypes.LocalUrl : ScryptedMimeTypes.InsecureLocalUrl, false]];
+        this.converters = [
+            ['*/*', secure ? ScryptedMimeTypes.LocalUrl : ScryptedMimeTypes.InsecureLocalUrl, true],
+        ];
         this.secure = secure;
     }
 
@@ -45,7 +47,7 @@ export class BufferHost extends ScryptedDeviceBase implements HttpRequestHandler
             options.headers['Content-Disposition'] = 'attachment';
         }
 
-        response.send(file.data as Buffer,);
+        response.send(file.data as Buffer, options);
     }
 
     async convertMedia(buffer: string, fromMimeType: string, toMimeType: string): Promise<Buffer> {
