@@ -1,4 +1,4 @@
-export class Deferred<T> {
+export class Deferred<T> implements Disposable {
     finished = false;
     resolve!: (value: T) => this;
     reject!: (error: Error) => this;
