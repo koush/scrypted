@@ -69,6 +69,7 @@ async function doLogin(host: string) {
 
     fs.mkdirSync(scryptedHome, {
         recursive: true,
+        mode: 0o700,
     });
     let login: LoginFile;
     try {
@@ -82,7 +83,8 @@ async function doLogin(host: string) {
     login = login || {};
 
     login[host] = response.body;
-    fs.writeFileSync(loginPath, JSON.stringify(login));
+    fs.writeFileSync(loginPath, JSON.stringify(login), { mode: 0o600 });
+    fs.chmodSync(loginPath, 0o600);
     return login[host];
 }
 
@@ -96,6 +98,11 @@ async function getOrDoLogin(host: string): Promise<Login> {
         if (!login[host].username || !login[host].token)
             throw new Error();
 
+        try {
+            fs.chmodSync(loginPath, 0o600);
+        }
+        catch (e) {
+        }
         return login[host];
     }
     catch (e) {
@@ -189,7 +196,8 @@ async function main() {
             cert,
         }, null, 2);
 
-        fs.writeFileSync('cert.json', json);
+        fs.writeFileSync('cert.json', json, { mode: 0o600 });
+        fs.chmodSync('cert.json', 0o600);
         console.log('Saved cert.json.');
         console.log();
         console.log('Start the Scrypted server with the following environment variable:');
