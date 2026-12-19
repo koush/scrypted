@@ -2,6 +2,7 @@ import { timeoutPromise } from '@scrypted/common/src/promise-utils';
 import sdk, { MediaObject, MediaStreamUrl, PictureOptions, RequestPictureOptions, ResponseMediaStreamOptions, ScryptedInterface, ScryptedMimeTypes, Setting, SettingValue } from "@scrypted/sdk";
 import url from 'url';
 import { CameraBase, CameraProviderBase, UrlMediaStreamOptions } from "../../ffmpeg-camera/src/common";
+import { redactUrlPassword } from './redact-url';
 
 export { UrlMediaStreamOptions } from "../../ffmpeg-camera/src/common";
 
@@ -53,7 +54,7 @@ export class RtspCamera extends CameraBase<UrlMediaStreamOptions> {
         // Note the trailing colon.
         // issue: https://github.com/koush/scrypted/issues/134
         const parsedUrl = url.parse(rtspUrl);
-        this.console.log('stream url', rtspUrl);
+        this.console.log('stream url', redactUrlPassword(rtspUrl));
         const username = this.storage.getItem("username");
         const password = this.storage.getItem("password");
         if (username) {
