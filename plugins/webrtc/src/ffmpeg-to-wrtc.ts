@@ -2,13 +2,14 @@ import { Deferred } from "@scrypted/common/src/deferred";
 import { addVideoFilterArguments } from "@scrypted/common/src/ffmpeg-helpers";
 import { connectRTCSignalingClients, legacyGetSignalingSessionOptions } from "@scrypted/common/src/rtc-signaling";
 import { getSpsPps, getSpsPpsVps, MSection } from "@scrypted/common/src/sdp-utils";
-import sdk, { FFmpegInput, FFmpegTranscodeStream, Intercom, MediaObject, MediaStreamDestination, MediaStreamFeedback, RequestMediaStream, RTCAVSignalingSetup, RTCConnectionManagement, RTCInputMediaObjectTrack, RTCOutputMediaObjectTrack, RTCSignalingOptions, RTCSignalingSession, ScryptedInterface, ScryptedMimeTypes } from "@scrypted/sdk";
+import sdk, { FFmpegInput, FFmpegTranscodeStream, Intercom, MediaObject, MediaStreamFeedback, RequestMediaStream, RTCAVSignalingSetup, RTCConnectionManagement, RTCInputMediaObjectTrack, RTCOutputMediaObjectTrack, RTCSignalingOptions, RTCSignalingSession, ScryptedInterface, ScryptedMimeTypes } from "@scrypted/sdk";
 import { H264Repacketizer } from "../../homekit/src/types/camera/h264-packetizer";
 import { OpusRepacketizer } from "../../homekit/src/types/camera/opus-repacketizer";
 import { H265Repacketizer } from "./h265-packetizer";
 import { logConnectionState, waitClosed, waitConnected, waitIceConnected } from "./peerconnection-util";
 import { RtpCodecCopy, RtpTrack, RtpTracks, startRtpForwarderProcess } from "./rtp-forwarders";
 import { ScryptedSessionControl } from "./session-control";
+import { getVideoStreamSelection } from "./video-stream-selection";
 import { getAudioCodec, getFFmpegRtpAudioOutputArguments, optionalVideoCodec, opusAudioCodecOnly, requiredAudioCodecs, requiredVideoCodec } from "./webrtc-required-codecs";
 import { MediaStreamTrack, PeerConfig, RTCPeerConnection, RTCRtpCodecParameters, RTCRtpTransceiver, RtpPacket, defaultPeerConfig, useSdesRTPStreamId } from "./werift";
 import { WeriftSignalingSession } from "./werift-signaling-session";
@@ -84,24 +85,15 @@ export async function createTrackForwarder(options: {
     // const transcodeBaseline = !sessionSupportsH264High || maximumCompatibilityMode;
     const handlesHighResolution = !isMediumResolution && !transcodeBaseline;
 
-    let requestDestination: MediaStreamDestination;
-    if (transcodeBaseline) {
-        requestDestination = 'medium-resolution';
-    }
-    else if (!isLocalNetwork) {
-        requestDestination = 'remote';
-    }
+    const streamSelection = getVideoStreamSelection(clientOptions, isLocalNetwork, transcodeBaseline);
 
     const hasH265Support = !!videoTransceiver?.codecs.find(codec => codec.mimeType === 'video/H265');
 
     const mo = await requestMediaStream({
         video: {
-            // prefer h264 if available
-            // todo: change this to h265 primary after some time to allow plugins to update to new
-            // alternateCodecs property.
-            codec: 'h264',
-            // allow h265 if supported
-            alternateCodecs: hasH265Support ? ['h265', 'h264'] : undefined,
+            // General clients still prefer H264. The pinned HomeKit offer is HEVC-only.
+            codec: streamSelection.id ? 'h265' : 'h264',
+            alternateCodecs: !streamSelection.id && hasH265Support ? ['h265', 'h264'] : undefined,
             width,
             height,
         },
@@ -111,11 +103,11 @@ export async function createTrackForwarder(options: {
         },
         adaptive: handlesHighResolution
             ? {
-                codecSwitch: true,
+                codecSwitch: !streamSelection.id,
                 pictureLoss: true,
             }
             : undefined,
-        destination: requestDestination,
+        ...streamSelection,
         destinationId,
         tool: !handlesHighResolution ? 'ffmpeg' : 'scrypted',
     });
@@ -139,6 +131,10 @@ export async function createTrackForwarder(options: {
     const console = sdk.deviceManager.getMixinConsole(mo.sourceId);
     const ffmpegInput = await sdk.mediaManager.convertMediaObjectToJSON<FFmpegInput>(mo, ScryptedMimeTypes.FFmpegInput);
     const { mediaStreamOptions } = ffmpegInput;
+    if (streamSelection.id && (mediaStreamOptions?.video?.codec !== 'h265'
+        || (mediaStreamOptions.id && mediaStreamOptions.id !== streamSelection.id))) {
+        throw new Error('The HEVC stream advertised to HomeKit is no longer available');
+    }
 
     // this transcode fallback is for low power devices like the echo show that
     // will crap out if fed a high resolution stream.

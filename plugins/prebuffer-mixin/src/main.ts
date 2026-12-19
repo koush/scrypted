@@ -1,9 +1,11 @@
 import { AutoenableMixinProvider } from '@scrypted/common/src/autoenable-mixin-provider';
+import type { HomeKitRemoteStreamOptions } from '@scrypted/common/src/homekit-remote-stream';
 import { ListenZeroSingleClientTimeoutError, closeQuiet, listenZeroSingleClient } from '@scrypted/common/src/listen-cluster';
+import { timeoutPromise } from '@scrypted/common/src/promise-utils';
 import { readLength } from '@scrypted/common/src/read-stream';
-import { H264_NAL_TYPE_IDR, H264_NAL_TYPE_SPS, createRtspParser, findH264NaluType } from '@scrypted/common/src/rtp-codec';
+import { H264_NAL_TYPE_IDR, H264_NAL_TYPE_SPS, H265_NAL_TYPE_SPS, createRtspParser, findH264NaluType, findH265NaluType, getStartedH265NaluTypes, isH265KeyFrameRelatedInSet } from '@scrypted/common/src/rtp-codec';
 import { RtspServer, RtspTrack, listenSingleRtspClient } from '@scrypted/common/src/rtsp-server';
-import { addTrackControls, getSpsPps, parseSdp } from '@scrypted/common/src/sdp-utils';
+import { addTrackControls, getSpsPps, getSpsPpsVps, parseSdp } from '@scrypted/common/src/sdp-utils';
 import { SettingsMixinDeviceBase, SettingsMixinDeviceOptions } from "@scrypted/common/src/settings-mixin";
 import { sleep } from '@scrypted/common/src/sleep';
 import { StreamChunk, StreamParser } from '@scrypted/common/src/stream-parser';
@@ -17,6 +19,7 @@ import path from 'path';
 import { Duplex } from 'stream';
 import { ParserOptions, ParserSession, startParserSession } from './ffmpeg-rebroadcast';
 import { FileRtspServer } from './file-rtsp-server';
+import { getHevcSpsResolution } from './hevc-sps';
 import { getUrlLocalAdresses } from './local-addresses';
 import { REBROADCAST_MIXIN_INTERFACE_TOKEN } from './rebroadcast-mixin-token';
 import { connectRFC4571Parser, startRFC4571Parser } from './rfc4571';
@@ -24,10 +27,12 @@ import { startRtmpSession } from './rtmp-session';
 import { RtspSessionParserSpecific, startRtspSession } from './rtsp-session';
 import { getSpsResolution } from './sps-resolution';
 import { createStreamSettings } from './stream-settings';
+import { getObservedVideoPeakBitrate } from './video-bitrate';
 
 const { mediaManager, log, systemManager, deviceManager } = sdk;
 
 const prebufferDurationMs = 10000;
+const remoteVideoProbeTimeoutMs = 1750;
 const DEFAULT_FFMPEG_INPUT_ARGUMENTS = '-fflags +genpts';
 
 const SCRYPTED_PARSER_TCP = 'Scrypted (TCP)';
@@ -238,7 +243,21 @@ class PrebufferSession {
     const inputVideoCodec = videoSection.codec;
     let inputVideoResolution: ReturnType<typeof getSpsResolution>;
 
-    if (!skipResolution) {
+    if (!skipResolution && inputVideoCodec === 'h265') {
+      const { sps } = getSpsPpsVps({
+        fmtp: videoSection.fmtp.filter(fmtp => fmtp.payloadType === videoSection.rtpmap.payloadType),
+      });
+      inputVideoResolution = getHevcSpsResolution(sps);
+      for (let i = this.rtspPrebuffer.length - 1; !inputVideoResolution && i >= 0; i--) {
+        try {
+          inputVideoResolution = getHevcSpsResolution(findH265NaluType(this.rtspPrebuffer[i], H265_NAL_TYPE_SPS));
+        }
+        catch {
+          // Ignore malformed RTP packets while looking for an SPS.
+        }
+      }
+    }
+    else if (!skipResolution) {
       // scan the prebuffer for sps
       for (const chunk of this.rtspPrebuffer) {
         try {
@@ -246,9 +265,6 @@ class PrebufferSession {
           if (sps) {
             const parsedSps = h264SpsParse(sps);
             inputVideoResolution = getSpsResolution(parsedSps);
-          }
-          else if (!sps) {
-            // sps = findH265NaluType(chunk, H265_NAL_TYPE_SPS);
           }
         }
         catch (e) {
@@ -264,8 +280,6 @@ class PrebufferSession {
               const parsedSps = h264SpsParse(sps);
               inputVideoResolution = getSpsResolution(parsedSps);
             }
-            else if (videoSection.codec === 'h265') {
-            }
           }
         }
         catch (e) {
@@ -278,6 +292,62 @@ class PrebufferSession {
       inputAudioCodec,
       inputVideoResolution,
     }
+  }
+
+  async probeRemoteVideo(mso: ResponseMediaStreamOptions): Promise<HomeKitRemoteStreamOptions> {
+    const video = mso.video;
+    if (video === null)
+      return mso;
+
+    if (!this.parserSession && (mso.source === 'cloud' || mso.source === 'synthetic'
+      || this.shouldDisableBatteryPrebuffer()
+      || (video?.codec && video.width && video.height && video.maxBitrate))) {
+      return mso;
+    }
+
+    const probeDeadline = Date.now() + remoteVideoProbeTimeoutMs - 250;
+    this.ensurePrebufferSession();
+    const session = await this.parserSessionPromise;
+    if (!session?.isActive)
+      return mso;
+    this.inactivityCheck(session, false);
+
+    let { inputVideoCodec, inputVideoResolution } = await this.parseCodecs();
+    let observedVideoPeakBitrate: number;
+    if (inputVideoCodec === 'h265' && !(video?.maxBitrate > 0)) {
+      // A cold sample containing only predicted frames is likely to miss the
+      // peak. Sample the existing buffer through a keyframe when time permits.
+      while (session.isActive) {
+        const latest = this.rtspPrebuffer.at(-1)?.time;
+        if (latest - this.rtspPrebuffer[0]?.time >= 1000) {
+          const hasKeyframe = this.rtspPrebuffer.some(chunk => {
+            try {
+              return latest - chunk.time >= 250 && isH265KeyFrameRelatedInSet(getStartedH265NaluTypes(chunk), false);
+            }
+            catch {
+              return false;
+            }
+          });
+          if (hasKeyframe) {
+            observedVideoPeakBitrate = getObservedVideoPeakBitrate(this.rtspPrebuffer, inputVideoCodec);
+            break;
+          }
+        }
+
+        const remaining = probeDeadline - Date.now();
+        if (remaining <= 0)
+          break;
+        await sleep(Math.min(250, remaining));
+      }
+      if (!inputVideoResolution && this.parserSession === session)
+        ({ inputVideoResolution } = await this.parseCodecs());
+    }
+
+    return {
+      ...mso,
+      video: { ...video, codec: inputVideoCodec, ...inputVideoResolution },
+      observedVideoPeakBitrate,
+    };
   }
 
   async getMixinSettings(): Promise<Setting[]> {
@@ -1334,6 +1404,8 @@ class PrebufferMixin extends SettingsMixinDeviceBase<VideoCamera> implements Vid
       throw new Error('stream not found');
 
     ffmpegInput = await session.getVideoStream(true, options);
+    if (ffmpegInput.mediaStreamOptions)
+      ffmpegInput.mediaStreamOptions.id ||= id;
 
     return mediaManager.createFFmpegMediaObject(ffmpegInput, {
       sourceId: this.id,
@@ -1507,7 +1579,7 @@ class PrebufferMixin extends SettingsMixinDeviceBase<VideoCamera> implements Vid
     return this.streamSettings.getPrebufferedStreams(msos);
   }
 
-  async getVideoStreamOptions(): Promise<ResponseMediaStreamOptions[]> {
+  async getVideoStreamOptions(options?: { probeDestination: 'remote' }): Promise<HomeKitRemoteStreamOptions[]> {
     const ret: ResponseMediaStreamOptions[] = await this.mixinDevice.getVideoStreamOptions() || [];
     let enabledStreams = this.getPrebufferedStreams(ret);
 
@@ -1532,7 +1604,25 @@ class PrebufferMixin extends SettingsMixinDeviceBase<VideoCamera> implements Vid
       }
     }
 
-    return ret;
+    if (options?.probeDestination !== 'remote')
+      return ret;
+
+    const remoteId = map.get('remote');
+    if (!remoteId)
+      return ret;
+
+    if (!this.sessions.has(remoteId))
+      await this.ensurePrebufferSessions();
+    const session = this.sessions.get(remoteId);
+    return Promise.all(ret.map(async mso => {
+      const destinations = mso.destinations.filter(destination => destination !== 'remote');
+      if (mso.id !== remoteId)
+        return { ...mso, destinations };
+      const selected = { ...mso, destinations: [...destinations, 'remote'] as MediaStreamDestination[] };
+      if (!session)
+        return selected;
+      return timeoutPromise(remoteVideoProbeTimeoutMs, session.probeRemoteVideo(selected)).catch(() => selected);
+    }));
   }
 
   async release() {

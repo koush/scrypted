@@ -1,3 +1,4 @@
+import type { HomeKitRemoteVideoCamera } from '@scrypted/common/src/homekit-remote-stream';
 import type { Resolution, RTCSignalingChannel } from '@scrypted/sdk';
 import sdk, { AudioSensor, Camera, DeviceProvider, Intercom, MotionSensor, OnOff, ScryptedDevice, ScryptedDeviceType, ScryptedInterface, VideoCamera, VideoCameraConfiguration } from '@scrypted/sdk';
 import { createCameraStorageSettings } from '../camera-mixin';
@@ -201,7 +202,7 @@ addSupportedType({
         const controller = secureVideo3
             ? createSecureVideoController(accessory, delegate.handleSnapshotRequest, console, recordingDelegate,
                 tiers => createMultiTierRtpDelegate(device, tiers, console, storage),
-                tiers => createHomeKitWebRTCDelegate(systemManager.getDeviceById<RTCSignalingChannel>(device.id), console, tiers[0]),
+                tiers => createHomeKitWebRTCDelegate(systemManager.getDeviceById<RTCSignalingChannel & HomeKitRemoteVideoCamera>(device.id), console, tiers),
                 device.resolution)
             : new CameraController({
                 cameraStreamCount: 8,

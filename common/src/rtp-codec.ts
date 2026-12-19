@@ -91,10 +91,12 @@ function parseH265NaluType(firstNaluByte: number) {
 export function findH265NaluTypeInNalu(nalu: Buffer, naluType: number) {
     const checkNaluType = parseH265NaluType(nalu[0]);
     if (checkNaluType === H265_NAL_TYPE_AGG) {
-        let pos = 1;
-        while (pos < nalu.length) {
+        let pos = 2;
+        while (pos + 2 <= nalu.length) {
             const naluLength = nalu.readUInt16BE(pos);
             pos += 2;
+            if (naluLength < 2 || pos + naluLength > nalu.length)
+                return;
             const stapaType = parseH265NaluType(nalu[pos]);
             if (stapaType === naluType)
                 return nalu.subarray(pos, pos + naluLength);

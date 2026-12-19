@@ -1,8 +1,10 @@
 import { Deferred } from '@scrypted/common/src/deferred';
 import { createAsyncQueue } from '@scrypted/common/src/async-queue';
+import type { HomeKitRemoteStreamOptions, HomeKitRemoteVideoCamera, HomeKitRTCSignalingOptions } from '@scrypted/common/src/homekit-remote-stream';
+import { timeoutPromise } from '@scrypted/common/src/promise-utils';
 import { randomBytes } from 'crypto';
 import { parseSdp } from '@scrypted/common/src/sdp-utils';
-import type { RTCSessionControl, RTCSignalingChannel, RTCSignalingOptions, RTCSignalingSession } from '@scrypted/sdk';
+import type { RTCSessionControl, RTCSignalingChannel, RTCSignalingSession } from '@scrypted/sdk';
 import type { SecureVideoVideoTier, WebRTCICECandidate, WebRTCStreamingDelegate } from '../../hap';
 
 export function filterHomeKitOfferCodecs(sdp: string) {
@@ -27,7 +29,43 @@ export function filterHomeKitOfferCodecs(sdp: string) {
     return parsed.toSdp().trimEnd() + '\r\n';
 }
 
-export function addHomeKitVideoMetadata(sdp: string, tier: Pick<SecureVideoVideoTier, 'width' | 'height' | 'frameRate' | 'peakBitrate'>) {
+type VideoTier = Pick<SecureVideoVideoTier, 'width' | 'height' | 'frameRate' | 'peakBitrate'>;
+
+function positive(value: number | undefined): number {
+    return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function getRemoteVideoTier(streams: HomeKitRemoteStreamOptions[], tiers: VideoTier[]) {
+    const remote = streams?.filter(stream => stream.destinations?.includes('remote'));
+    if (remote?.length !== 1)
+        return;
+    const [stream] = remote;
+    const video = stream.video;
+    if (!stream.id || video?.codec?.toLowerCase() !== 'h265'
+        || !Number.isInteger(video.width) || video.width <= 0
+        || !Number.isInteger(video.height) || video.height <= 0) {
+        return;
+    }
+
+    // Configured maximums are authoritative. Otherwise include headroom for
+    // variation in the observed peak and retain any higher configured target.
+    const bitrate = positive(video.maxBitrate)
+        || Math.max(positive(video.bitrate), positive(stream.observedVideoPeakBitrate) * 1.25);
+    // With no usable bitrate sample, use the smallest HAP tier that can fit
+    // this source, instead of the accessory's highest tier.
+    const fallback = tiers.filter(tier => tier.width >= video.width && tier.height >= video.height).pop() || tiers[0];
+    return {
+        streamId: stream.id,
+        tier: {
+            width: video.width,
+            height: video.height,
+            frameRate: positive(video.fps) ? Math.ceil(video.fps) : fallback.frameRate,
+            peakBitrate: bitrate ? Math.ceil(bitrate / 1000) : fallback.peakBitrate,
+        },
+    };
+}
+
+export function addHomeKitVideoMetadata(sdp: string, tier: VideoTier) {
     const parsed = parseSdp(sdp);
     const video = parsed.msections.find(section => section.type === 'video');
     if (!video)
@@ -82,7 +120,7 @@ export function mergeHomeKitIceCandidates(sdp: string, candidates: WebRTCICECand
 }
 
 class HomeKitSignalingSession implements RTCSignalingSession {
-    options: RTCSignalingOptions = {
+    options: HomeKitRTCSignalingOptions = {
         // The WebRTC plugin interprets this as generating the offer for us.
         requiresAnswer: true,
         disableTrickle: true,
@@ -127,8 +165,8 @@ class HomeKitSignalingSession implements RTCSignalingSession {
     }
 }
 
-export function createHomeKitWebRTCDelegate(camera: RTCSignalingChannel, console: Console,
-    tier: Parameters<typeof addHomeKitVideoMetadata>[1]) {
+export function createHomeKitWebRTCDelegate(camera: RTCSignalingChannel & HomeKitRemoteVideoCamera, console: Console,
+    tiers: VideoTier[]) {
     type ReceiveKeyUpdate = Parameters<NonNullable<RTCSessionControl['updateSFrameReceiveKeys']>>[0];
     const sessions = new Map<string, {
         signaling: HomeKitSignalingSession;
@@ -179,6 +217,18 @@ export function createHomeKitWebRTCDelegate(camera: RTCSignalingChannel, console
             sessions.set(id, session);
             console.log('HSV3 WebRTC soliciting offer; SFrame requested:', request.options.sframeEnabled);
             console.log('HSV3 WebRTC send key prepared:', !!signaling.options.sframe.sendKey);
+            let remote: ReturnType<typeof getRemoteVideoTier>;
+            try {
+                const streams = await timeoutPromise(2250, camera.getVideoStreamOptions({ probeDestination: 'remote' }));
+                remote = getRemoteVideoTier(streams, tiers);
+            }
+            catch (e) {
+                console.warn('HSV3 WebRTC could not read remote stream metadata', e);
+            }
+            if (sessions.get(id) !== session)
+                throw new Error('HomeKit WebRTC session ended');
+            if (remote)
+                signaling.options.homeKitRemoteStreamId = remote.streamId;
             // The channel returns a control before negotiation completes. Do not
             // await it here: other implementations may wait for Apple's answer.
             (async () => {
@@ -213,7 +263,7 @@ export function createHomeKitWebRTCDelegate(camera: RTCSignalingChannel, console
             })();
             let sdpOffer: string;
             try {
-                sdpOffer = addHomeKitVideoMetadata(filterHomeKitOfferCodecs(await signaling.offer.promise), tier);
+                sdpOffer = addHomeKitVideoMetadata(filterHomeKitOfferCodecs(await signaling.offer.promise), remote?.tier || tiers[0]);
             }
             catch (error) {
                 await end(id);
