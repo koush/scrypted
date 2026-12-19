@@ -399,6 +399,73 @@ async function start(mainFilename: string, options?: {
         scrypted.serviceControl = options.serviceControl;
     await options?.onRuntimeCreated?.(scrypted);
 
+    // reject cross-site state changing requests to the admin component APIs.
+    app.all('/web/component/*ignored', (req, res, next) => {
+        if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+            next();
+            return;
+        }
+
+        // bearer token authentication is not subject to CSRF.
+        if (req.headers.authorization?.startsWith('Bearer ')) {
+            next();
+            return;
+        }
+
+        const secFetchSite = req.headers['sec-fetch-site'];
+        if (secFetchSite) {
+            if (secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+                res.status(403);
+                res.send('Cross-site request denied.');
+                return;
+            }
+            next();
+            return;
+        }
+
+        // fallback for browsers that do not send Sec-Fetch-Site.
+        const origin = req.headers.origin;
+        if (origin) {
+            let originHost: string | undefined;
+            try {
+                originHost = new URL(origin).host.toLowerCase();
+            }
+            catch (e) {
+            }
+
+            const hosts = [
+                req.headers.host,
+                req.headers['x-forwarded-host'],
+            ]
+                .flatMap(h => h?.toString().split(',') ?? [])
+                .map(h => h.trim().toLowerCase())
+                .filter(Boolean);
+
+            // Host may be rewritten by proxies; accept configured external addresses and CORS origins.
+            const addresses = [
+                ...Object.values(scrypted.addressSettings.externalAddresses).flat(),
+                ...Object.values(scrypted.corsControl.origins).flat(),
+                ...(process.env.SCRYPTED_ACCESS_CONTROL_ALLOW_ORIGINS?.split(',') ?? []),
+            ];
+            for (const address of addresses) {
+                try {
+                    const host = new URL(address).host.toLowerCase();
+                    if (host)
+                        hosts.push(host);
+                }
+                catch (e) {
+                }
+            }
+
+            if (!originHost || !hosts.includes(originHost)) {
+                res.status(403);
+                res.send('Cross-site request denied.');
+                return;
+            }
+        }
+        next();
+    });
+
     const clusterMode = getScryptedClusterMode();
     if (clusterMode?.[0] === 'server') {
         console.log('Cluster server starting.');
@@ -646,6 +713,7 @@ async function start(mainFilename: string, options?: {
                 secure: req.secure,
                 signed: true,
                 httpOnly: true,
+                sameSite: 'lax',
             });
 
             res.send({
@@ -676,6 +744,7 @@ async function start(mainFilename: string, options?: {
             secure: req.secure,
             signed: true,
             httpOnly: true,
+            sameSite: 'lax',
         });
 
         res.send({
