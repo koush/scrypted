@@ -67,7 +67,7 @@ class ClusterSetup:
         self.clusterPeers.pop(key, None)
         self.clusterPeersResolved.pop(key, None)
 
-    async def resolveObject(self, id: str, sourceKey: str):
+    async def resolveObject(self, id: str, sourceKey: str, options: dict = None):
         sourcePeer: rpc.RpcPeer = (
             self.peer
             if not sourceKey
@@ -75,16 +75,23 @@ class ClusterSetup:
         )
         if not sourcePeer:
             return
-        return sourcePeer.localProxyMap.get(id, None)
+        ret = sourcePeer.localProxyMap.get(id, None)
+        if (
+            options
+            and options.get("requireLocal", None)
+            and isinstance(ret, rpc.RpcProxy)
+        ):
+            return
+        return ret
 
-    async def connectClusterObject(self, o: ClusterObject):
+    async def connectClusterObject(self, o: ClusterObject, options: dict = None):
         sha256 = self.computeClusterObjectHash(o)
         if sha256 != o["sha256"]:
             raise Exception("secret incorrect")
         if o.get("id", None) != self.clusterId:
             raise Exception("invalid cluster id")
         return await self.resolveObject(
-            o.get("proxyId", None), o.get("sourceKey", None)
+            o.get("proxyId", None), o.get("sourceKey", None), options
         )
 
     def onProxySerialization(
@@ -167,7 +174,7 @@ class ClusterSetup:
             future: asyncio.Future[rpc.RpcPeer] = asyncio.Future()
             future.set_result(peer)
             self.clusterPeersSet(clusterPeerKey, future)
-            peer.params["connectRPCObject"] = lambda o: self.connectClusterObject(o)
+            peer.params["connectRPCObject"] = lambda o, options=None: self.connectClusterObject(o, options)
             peer.params["isRpcProxy"] = lambda o: isinstance(o, rpc.RpcProxy)
             try:
                 await peerReadLoop()
@@ -257,7 +264,7 @@ class ClusterSetup:
         self.clusterPeersSet(clusterPeerKey, clusterPeerPromise)
         return clusterPeerPromise
 
-    async def connectRPCObject(self, value):
+    async def connectRPCObject(self, value, options: dict = None):
         clusterObject = getClusterObject(value)
         if clusterObject is None:
             return value
@@ -272,21 +279,22 @@ class ClusterSetup:
         port = clusterObject["port"]
         proxyId = clusterObject["proxyId"]
         if isClusterAddress(address) and port == self.clusterPort:
-            return await self.connectClusterObject(clusterObject)
+            return await self.connectClusterObject(clusterObject, options)
 
         clusterPeerPromise = self.ensureClusterPeer(address, port)
 
         clusterPeer = await clusterPeerPromise
         weakref = clusterPeer.remoteWeakProxies.get(proxyId, None)
         existing = weakref() if weakref else None
-        if existing:
+        requireLocal = options and options.get("requireLocal", None)
+        if existing and not requireLocal:
             return existing
 
         peerConnectRPCObject = clusterPeer.tags.get("connectRPCObject")
         if not peerConnectRPCObject:
             peerConnectRPCObject = await clusterPeer.getParam("connectRPCObject")
             clusterPeer.tags["connectRPCObject"] = peerConnectRPCObject
-        newValue = await peerConnectRPCObject(clusterObject)
+        newValue = await peerConnectRPCObject(clusterObject, options)
         if not newValue:
             raise Exception("rpc object not found?")
         return newValue

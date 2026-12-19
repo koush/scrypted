@@ -9,6 +9,7 @@ import { MediaObject } from "./mediaobject";
 import { MediaObjectRemote } from "./plugin-api";
 import { RpcPeer } from "../rpc";
 import { getClusterObject } from "../cluster/cluster-setup";
+import { ConnectRPCObjectOptions } from "../cluster/connect-rpc-object";
 
 function typeMatches(target: string, candidate: string): boolean {
     // candidate will accept anything
@@ -39,7 +40,7 @@ export abstract class MediaManagerBase implements MediaManager {
     #getPluginDeviceId: () => string;
     #getMixinConsole: (mixinId: string, nativeId: ScryptedNativeId) => Console;
     #trusted: boolean;
-    #connectRPCObject: (value: any) => Promise<any>;
+    #connectRPCObject: (value: any, options?: ConnectRPCObjectOptions) => Promise<any>;
     static #untrustedTypes = new Set<string>();
 
     static {
@@ -57,7 +58,7 @@ export abstract class MediaManagerBase implements MediaManager {
         getPluginDeviceId: () => string,
         getMixinConsole: (mixinId: string, nativeId: ScryptedNativeId) => Console,
         trusted: boolean,
-        connectRPCObject: (value: any) => Promise<any>,
+        connectRPCObject: (value: any, options?: ConnectRPCObjectOptions) => Promise<any>,
     ) {
         this.#getSystemState = getSystemState;
         this.#getDeviceById = getDeviceById;
@@ -204,7 +205,15 @@ export abstract class MediaManagerBase implements MediaManager {
         if (!clusterObject)
             throw new Error('Untrusted MediaObject.');
 
-        const remoteMediaObject = await this.#connectRPCObject(mediaObject);
+        const remoteMediaObject = await this.#connectRPCObject(mediaObject, { requireLocal: true });
+        if (!remoteMediaObject) {
+            throw new Error('Untrusted MediaObject.');
+        }
+        if (!RpcPeer.isRpcProxy(remoteMediaObject)) {
+            if (remoteMediaObject.trusted !== true)
+                throw new Error('Untrusted MediaObject.');
+            return remoteMediaObject;
+        }
         const peer: RpcPeer | undefined = remoteMediaObject?.[RpcPeer.PROPERTY_PROXY_PEER];
         if (!peer) {
             throw new Error('Invalid MediaObject.');
@@ -577,7 +586,7 @@ export abstract class MediaManagerBase implements MediaManager {
 }
 
 export class MediaManagerImpl extends MediaManagerBase {
-    constructor(systemManager: SystemManager, deviceManager: DeviceManager, connectRPCObject: (value: any) => Promise<any>) {
+    constructor(systemManager: SystemManager, deviceManager: DeviceManager, connectRPCObject: (value: any, options?: ConnectRPCObjectOptions) => Promise<any>) {
         super(
             () => systemManager.getSystemState(),
             <T>(id: string) => systemManager.getDeviceById<T>(id),
@@ -599,7 +608,7 @@ export class MediaManagerHostImpl extends MediaManagerBase {
         console: Console,
         getDeviceById: (id: string) => any,
         trusted: boolean,
-        connectRPCObject: (value: any) => Promise<any>) {
+        connectRPCObject: (value: any, options?: ConnectRPCObjectOptions) => Promise<any>) {
         super(getSystemState, getDeviceById, () => pluginDeviceId, () => console, trusted, connectRPCObject);
     }
 }

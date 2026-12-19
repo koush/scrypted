@@ -8,7 +8,7 @@ import { NodeThreadWorker } from '../plugin/runtime/node-thread-worker';
 import { RpcPeer } from "../rpc";
 import { createDuplexRpcPeer } from "../rpc-serializer";
 import { computeClusterObjectHash } from "./cluster-hash";
-import { ClusterObject, ConnectRPCObject } from "./connect-rpc-object";
+import { ClusterObject, ConnectRPCObject, ConnectRPCObjectOptions } from "./connect-rpc-object";
 
 function getClusterPeerKey(address: string, port: number) {
     return `${address}:${port}`;
@@ -25,14 +25,14 @@ export function getClusterObject(value: any): ClusterObject | undefined {
     return clusterObject;
 }
 
-async function peerConnectRPCObject(peer: RpcPeer, o: ClusterObject) {
+async function peerConnectRPCObject(peer: RpcPeer, o: ClusterObject, options?: ConnectRPCObjectOptions) {
     let peerConnectRPCObject: Promise<ConnectRPCObject> = peer.tags['connectRPCObject'];
     if (!peerConnectRPCObject) {
         peerConnectRPCObject = peer.getParam('connectRPCObject');
         peer.tags['connectRPCObject'] = peerConnectRPCObject;
     }
     const resolved = await peerConnectRPCObject;
-    return resolved(o);
+    return resolved(o, options);
 }
 
 export function setupCluster(peer: RpcPeer) {
@@ -66,7 +66,7 @@ export function setupCluster(peer: RpcPeer) {
         }
     });
 
-    const resolveObject = async (id: string, sourceKey: string) => {
+    const resolveObject = async (id: string, sourceKey: string, options?: ConnectRPCObjectOptions) => {
         const sourcePeer = sourceKey
             ? await clusterPeers.get(sourceKey)
             : peer;
@@ -77,6 +77,10 @@ export function setupCluster(peer: RpcPeer) {
             console.error('source key not found', sourceKey, id);
             return;
         }
+        if (options?.requireLocal && RpcPeer.isRpcProxy(ret)) {
+            console.error('resolved object is a proxy', sourceKey, id);
+            return;
+        }
         return ret;
     }
 
@@ -84,13 +88,13 @@ export function setupCluster(peer: RpcPeer) {
         return RpcPeer.isRpcProxy(o);
     };
 
-    const connectClusterObject = async (o: ClusterObject) => {
+    const connectClusterObject = async (o: ClusterObject, options?: ConnectRPCObjectOptions) => {
         const sha256 = computeClusterObjectHash(o, clusterSecret);
         if (sha256 !== o.sha256)
             throw new Error('secret incorrect');
         if (o.id !== clusterId)
             throw new Error('invalid cluster id');
-        return resolveObject(o.proxyId, o.sourceKey);
+        return resolveObject(o.proxyId, o.sourceKey, options);
     }
 
     const ensureClusterPeer = (address: string, connectPort: number) => {
@@ -205,7 +209,7 @@ export function setupCluster(peer: RpcPeer) {
         });
     }
 
-    async function connectIPCObject(clusterObject: ClusterObject, tid: number) {
+    async function connectIPCObject(clusterObject: ClusterObject, tid: number, options?: ConnectRPCObjectOptions) {
         // if the main thread is trying to connect to an object,
         // the argument order matters here, as the connection attempt looks at the
         // connectThreadId to see if the target is main thread.
@@ -213,9 +217,9 @@ export function setupCluster(peer: RpcPeer) {
             mainThreadBrokerConnect(tid, worker_threads.threadId);
         const clusterPeer = await connectTidPeer(tid);
         const existing = clusterPeer.remoteWeakProxies[clusterObject.proxyId]?.deref();
-        if (existing)
+        if (existing && !options?.requireLocal)
             return existing;
-        return peerConnectRPCObject(clusterPeer, clusterObject);
+        return peerConnectRPCObject(clusterPeer, clusterObject, options);
     }
 
     const brokeredConnections = new Set<string>();
@@ -275,7 +279,7 @@ export function setupCluster(peer: RpcPeer) {
         });
     }
 
-    const connectRPCObject = async (value: any) => {
+    const connectRPCObject = async (value: any, options?: ConnectRPCObjectOptions) => {
         const clusterObject = getClusterObject(value);
         if (!clusterObject)
             return value;
@@ -290,7 +294,7 @@ export function setupCluster(peer: RpcPeer) {
         // ports alone are not unique across hosts, so this must also verify that the
         // object's address belongs to this node.
         if (isClusterAddress(address) && port === clusterPort)
-            return connectClusterObject(clusterObject);
+            return connectClusterObject(clusterObject, options);
 
         // can use worker to worker ipc if the address and pid matches and both side are node.
         if (address === SCRYPTED_CLUSTER_ADDRESS && proxyId.startsWith('n-')) {
@@ -302,7 +306,7 @@ export function setupCluster(peer: RpcPeer) {
                     // main thread can't call itself, so this may be a different thread cluster.
                 }
                 else {
-                    return connectIPCObject(clusterObject, parseInt(parts[2]!));
+                    return connectIPCObject(clusterObject, parseInt(parts[2]!), options);
                 }
             }
         }
@@ -311,9 +315,9 @@ export function setupCluster(peer: RpcPeer) {
         const clusterPeer = await clusterPeerPromise;
         // may already have this proxy so check first.
         const existing = clusterPeer.remoteWeakProxies[proxyId]?.deref();
-        if (existing)
+        if (existing && !options?.requireLocal)
             return existing;
-        const newValue = await peerConnectRPCObject(clusterPeer, clusterObject);
+        const newValue = await peerConnectRPCObject(clusterPeer, clusterObject, options);
         if (!newValue)
             throw new Error('rpc object not found?');
         return newValue;

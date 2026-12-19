@@ -1,3 +1,5 @@
+import type { ConnectRPCObjectOptions as ScryptedConnectRPCObjectOptions } from "@scrypted/types";
+
 export interface ClusterObject {
     /**
      * Id of the cluster.
@@ -25,4 +27,8 @@ export interface ClusterObject {
     sha256: string;
 }
 
-export type ConnectRPCObject = (o: ClusterObject) => Promise<any>;
+export interface ConnectRPCObjectOptions extends ScryptedConnectRPCObjectOptions {
+    requireLocal?: boolean;
+}
+
+export type ConnectRPCObject = (o: ClusterObject, options?: ConnectRPCObjectOptions) => Promise<any>;
