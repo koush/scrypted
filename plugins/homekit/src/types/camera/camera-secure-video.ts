@@ -1,14 +1,15 @@
 import { Accessory, AudioBitrate, AudioRecordingCodecType, AudioRecordingSamplerate, CameraRecordingDelegate, CameraStreamingDelegate, CameraVideoQuality, Characteristic, H264Level, H264Profile, MediaContainerType, SecureVideoController, SecureVideoVideoTier, Service, StreamTierAudioBitDepth, StreamTierAudioSampleRate, StreamTierVideoCodec, uuid, VideoCodecType } from '../../hap';
 import type { createMultiTierRtpDelegate } from './camera-multitier-rtp';
 import type { createHomeKitWebRTCDelegate } from './camera-webrtc';
-import type { CMAFSegment } from '../../hap';
+import type { CMAFRecordingDelegate } from '../../hap';
 
 // Toggle and redeploy HomeKit to advertise the experimental CMAF services.
-export const secureVideoCmafEnabled = false;
+export const secureVideoCmafEnabled = true;
 
 export function createSecureVideoController(accessory: Accessory,
     snapshot: CameraStreamingDelegate['handleSnapshotRequest'], console: Console,
     recordingDelegate: CameraRecordingDelegate,
+    cmafDelegate: CMAFRecordingDelegate,
     createRtpDelegate: (tiers: SecureVideoVideoTier[]) => ReturnType<typeof createMultiTierRtpDelegate>,
     createWebRTCDelegate?: (tiers: SecureVideoVideoTier[]) => ReturnType<typeof createHomeKitWebRTCDelegate>,
     resolution?: number[]) {
@@ -77,6 +78,16 @@ export function createSecureVideoController(accessory: Accessory,
 
     const rtpDelegate = createRtpDelegate(tiers);
     const webrtcDelegate = createWebRTCDelegate?.(tiers);
+    const accessoryInfo = accessory.getService(Service.AccessoryInformation);
+    const userAgentField = (characteristic: Parameters<Service['getCharacteristic']>[0]) => {
+        const value = accessoryInfo?.getCharacteristic(characteristic).value;
+        return String(value ?? 'Unknown')
+            .replace(/[^\x20-\x7e]/g, ' ')
+            .replace(/[:;()]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim() || 'Unknown';
+    };
+    const userAgent = `HKSV/3.0 Scrypted-HomeKit-1.0 (${userAgentField(Characteristic.Manufacturer)}; ${userAgentField(Characteristic.Model)}; ${userAgentField(Characteristic.FirmwareRevision)})`;
     const controller = new SecureVideoController({
         sensor: {
             uuid: uuid.generate(`${accessory.UUID}:sensor`),
@@ -146,44 +157,9 @@ export function createSecureVideoController(accessory: Accessory,
             },
             delegate: recordingDelegate,
         },
-        // Advertise CMAF for observing hub provisioning and motion-triggered
-        // commands. Clip production remains deliberately unimplemented.
         ingest: secureVideoCmafEnabled ? {
-            delegate: {
-                async *streamClip(request): AsyncGenerator<CMAFSegment> {
-                    console.log('HSV3 CMAF streamClip:', {
-                        cmafSessionId: request.cmafSessionId.toString(),
-                        command: request.command.command,
-                        start: request.command.start?.toString(),
-                        stop: request.command.stop?.toString(),
-                        stopAction: request.command.stopAction,
-                        aborted: request.signal.aborted,
-                    });
-                    notImplemented('CMAF clip production');
-                },
-                handleBufferActivity(request) {
-                    console.log('HSV3 CMAF buffer activity (buffer management not implemented):', {
-                        start: request.start.toString(),
-                        durationMs: request.duration.toString(),
-                        activity: request.activity,
-                    });
-                },
-                updateRecordingActive(active, audioActive) {
-                    console.log('HSV3 CMAF recording active:', { active, audioActive });
-                },
-                updatePublishingPoint(publishingPoint) {
-                    console.log('HSV3 CMAF publishing point:', {
-                        configured: !!publishingPoint,
-                        serverCACertificateCount: publishingPoint?.serverCACertificates.length ?? 0,
-                    });
-                },
-                updateClientCertificate(installed) {
-                    console.log('HSV3 CMAF client certificate:', { installed });
-                },
-                handleUploadResult(cmafSessionId, error, detail) {
-                    console.log('HSV3 CMAF upload result:', { cmafSessionId: cmafSessionId.toString(), error, detail });
-                },
-            },
+            delegate: cmafDelegate,
+            userAgent,
         } : undefined,
         motionService,
         snapshot(request) {
