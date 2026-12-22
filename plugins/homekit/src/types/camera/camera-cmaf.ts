@@ -250,6 +250,16 @@ export function createCMAFRecordingDelegate(
                 safeKillFFmpeg(session.cp);
             };
 
+            let onAbort: (() => void) | undefined;
+            const abortPromise = new Promise<{ aborted: true }>(resolve => {
+                onAbort = () => resolve({ aborted: true });
+                if (request.signal.aborted)
+                    onAbort();
+                else
+                    request.signal.addEventListener('abort', onAbort, { once: true });
+            });
+            const iterator = session.generator[Symbol.asyncIterator]();
+
             try {
                 let initParts: Buffer[] = [];
                 let yieldedInit = false;
@@ -258,10 +268,11 @@ export function createCMAFRecordingDelegate(
                 let timescales = new Map<number, number>();
                 const baselines = new Map<number, bigint>();
 
-                for await (const box of session.generator) {
-                    if (request.signal.aborted)
+                for (;;) {
+                    const next = await Promise.race([iterator.next(), abortPromise]);
+                    if ('aborted' in next || next.done)
                         break;
-                    const { header, type, data } = box;
+                    const { header, type, data } = next.value;
 
                     if (!yieldedInit) {
                         if (isHevc && type === 'prft' && data.length >= 4)
@@ -303,9 +314,13 @@ export function createCMAFRecordingDelegate(
             }
             catch (e) {
                 console.log('HSV3 CMAF stream error', e);
+                throw e;
             }
             finally {
+                if (onAbort)
+                    request.signal.removeEventListener('abort', onAbort);
                 cleanup();
+                await iterator.return?.().catch(() => undefined);
                 console.log('HSV3 CMAF stream finished', { cmafSessionId: request.cmafSessionId.toString() });
             }
         },
