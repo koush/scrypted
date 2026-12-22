@@ -29,7 +29,7 @@ function harness(fetch, login = async () => ({ parameters: { token: 'new-token' 
         },
         stream: require('node:stream'),
         '@scrypted/common/src/sleep': {},
-        './probe': { getLoginParameters: async (...args) => { logins.push(args); return login(...args); } },
+        './probe': { forgetLoginSession() {}, getLoginParameters: async (...args) => { logins.push(args); return login(...args); } },
     };
     const module = { exports: {} };
     new Function('require', 'module', 'exports', outputText)(name => {
