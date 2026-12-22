@@ -110,9 +110,9 @@ export class OnvifIntercom implements Intercom {
         else {
             ssrcBuffer = crypto.randomBytes(4);
         }
-        // ffmpeg expects ssrc as signed int32.
-        const ssrc = ssrcBuffer.readInt32BE(0);
-        const ssrcUnsigned = ssrcBuffer.readUint32BE(0);
+        // this is set on every packet below rather than passed to ffmpeg: depending on
+        // the version, ffmpeg only accepts the ssrc as a signed or as an unsigned int32.
+        const ssrc = ssrcBuffer.readUint32BE(0);
 
         let { payloadType } = defaultMatch;
 
@@ -173,7 +173,7 @@ export class OnvifIntercom implements Intercom {
                     }
 
                     pending.header.payloadType = payloadType;
-                    pending.header.ssrc = ssrcUnsigned;
+                    pending.header.ssrc = ssrc;
                     pending.header.sequenceNumber = seqNumber;
                     seqNumber = nextSequenceNumber(seqNumber);
                     pending.header.marker = true;
@@ -187,7 +187,6 @@ export class OnvifIntercom implements Intercom {
                 },
                 codecCopy: 'ffmpeg',
                 payloadType,
-                ssrc,
                 packetSize: 1024,
                 encoderArguments: [
                     '-acodec', defaultMatch.ffmpegEncoder,
