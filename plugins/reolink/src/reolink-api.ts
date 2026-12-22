@@ -4,7 +4,7 @@ import { HttpFetchOptions } from '../../../server/src/fetch/http-fetch';
 
 import { sleep } from "@scrypted/common/src/sleep";
 import { PanTiltZoomCommand } from "@scrypted/sdk";
-import { DevInfo, getLoginParameters } from './probe';
+import { DevInfo, forgetLoginSession, getLoginParameters } from './probe';
 
 export interface Enc {
     audio: number;
@@ -144,6 +144,8 @@ export class ReolinkCameraClient {
         if (!this.parameters?.token) {
             return;
         }
+        // The session may be shared with other clients of the same device: do not hand it out again.
+        forgetLoginSession(this.host, this.username, this.parameters.token);
         try {
             const url = new URL(`http://${this.host}/api.cgi`);
             const params = url.searchParams;
@@ -192,6 +194,8 @@ export class ReolinkCameraClient {
             const codes = entries.map(entry => entry?.error?.rspCode);
             if (codes.includes(-6)) {
                 // The camera already ended the session: log in fresh.
+                if (parameters.token)
+                    forgetLoginSession(this.host, this.username, parameters.token);
                 this.parameters = undefined;
                 this.tokenLease = undefined;
             }

@@ -2,7 +2,7 @@ import { AuthFetchCredentialState, authHttpFetch, HttpFetchOptions } from '@scry
 import { PassThrough, Readable } from 'stream';
 import { sleep } from "@scrypted/common/src/sleep";
 import { PanTiltZoomCommand, VideoClipOptions } from "@scrypted/sdk";
-import { DevInfo, getLoginParameters, ReolinkProtocol } from '../probe';
+import { DevInfo, forgetLoginSession, getLoginParameters, ReolinkProtocol } from '../probe';
 import { ReolinkNvrDevice } from './nvr';
 
 // Single source for the "Use HTTPS" setting copy so the creator-form (main.ts) and the
@@ -377,6 +377,10 @@ export class ReolinkNvrClient {
             method: 'POST',
         }, this.createReadable(body));
 
+        // The session may be shared with other clients of the same device: do not hand it out again.
+        // Checked after the request, which logs in first (with a new token) if the lease had expired.
+        if (this.parameters?.token)
+            forgetLoginSession(this.host, this.credential.username, this.parameters.token, this.protocol);
         this.tokenLease = undefined;
         this.parameters = {};
         this.setStoredLoginSession(undefined);
