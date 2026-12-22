@@ -1,0 +1,331 @@
+import { FFmpegFragmentedMP4Session, parseFragmentedMP4, startFFMPegFragmentedMP4Session } from '@scrypted/common/src/ffmpeg-mp4-parser-session';
+import { safeKillFFmpeg } from '@scrypted/common/src/media-helpers';
+import sdk, { AudioSensor, FFmpegInput, MotionSensor, ScryptedDevice, ScryptedMimeTypes, VideoCamera } from '@scrypted/sdk';
+import net from 'net';
+import path from 'path';
+import { Duplex } from 'stream';
+import type { CMAFClipRequest, CMAFRecordingDelegate, CMAFSegment } from '../../hap';
+
+const { mediaManager } = sdk;
+
+const NTP_EPOCH_OFFSET_SECONDS = 2_208_988_800;
+const DEFAULT_FRAGMENT_DURATION_SECONDS = 2;
+const MIN_PREBUFFER_MS = 6000;
+const MAX_PREBUFFER_MS = 10000;
+
+interface Box {
+    type: string;
+    payloadStart: number;
+    payloadEnd: number;
+    end: number;
+}
+
+function readBoxes(buffer: Buffer, start = 0, end = buffer.length): Box[] {
+    const boxes: Box[] = [];
+    let offset = start;
+    while (offset + 8 <= end) {
+        let size = buffer.readUInt32BE(offset);
+        const type = buffer.toString('ascii', offset + 4, offset + 8);
+        let headerSize = 8;
+        if (size === 1) {
+            if (offset + 16 > end)
+                break;
+            const high = buffer.readUInt32BE(offset + 8);
+            const low = buffer.readUInt32BE(offset + 12);
+            size = high * 0x100000000 + low;
+            headerSize = 16;
+        }
+        else if (size === 0) {
+            size = end - offset;
+        }
+        if (size < headerSize || offset + size > end)
+            break;
+        boxes.push({
+            type,
+            payloadStart: offset + headerSize,
+            payloadEnd: offset + size,
+            end: offset + size,
+        });
+        offset += size;
+    }
+    return boxes;
+}
+
+function flagsOf(buffer: Buffer, payloadStart: number): number {
+    return buffer.readUIntBE(payloadStart + 1, 3);
+}
+
+function parseTrackTimescales(init: Buffer): Map<number, number> {
+    const timescales = new Map<number, number>();
+    for (const moov of readBoxes(init).filter(box => box.type === 'moov')) {
+        for (const trak of readBoxes(init, moov.payloadStart, moov.end).filter(box => box.type === 'trak')) {
+            let trackId: number;
+            let timescale: number;
+            for (const child of readBoxes(init, trak.payloadStart, trak.end)) {
+                if (child.type === 'tkhd') {
+                    const version = init[child.payloadStart];
+                    trackId = init.readUInt32BE(child.payloadStart + (version === 1 ? 20 : 12));
+                }
+                else if (child.type === 'mdia') {
+                    for (const mdiaChild of readBoxes(init, child.payloadStart, child.end)) {
+                        if (mdiaChild.type !== 'mdhd')
+                            continue;
+                        const version = init[mdiaChild.payloadStart];
+                        timescale = init.readUInt32BE(mdiaChild.payloadStart + (version === 1 ? 20 : 12));
+                    }
+                }
+            }
+            if (trackId !== undefined && timescale)
+                timescales.set(trackId, timescale);
+        }
+    }
+    return timescales;
+}
+
+function adjustFragment(fragment: Buffer, timescales: Map<number, number>, baselines: Map<number, bigint>): number {
+    const boxes = readBoxes(fragment);
+    const moof = boxes.find(box => box.type === 'moof');
+    if (!moof)
+        return DEFAULT_FRAGMENT_DURATION_SECONDS;
+
+    let durationSeconds = 0;
+    for (const traf of readBoxes(fragment, moof.payloadStart, moof.end).filter(box => box.type === 'traf')) {
+        const children = readBoxes(fragment, traf.payloadStart, traf.end);
+        const tfhd = children.find(box => box.type === 'tfhd');
+        if (!tfhd)
+            continue;
+        const tfhdFlags = flagsOf(fragment, tfhd.payloadStart);
+        const trackId = fragment.readUInt32BE(tfhd.payloadStart + 4);
+        let defaultSampleDuration = 0;
+        let offset = tfhd.payloadStart + 8;
+        if (tfhdFlags & 0x1)
+            offset += 8;
+        if (tfhdFlags & 0x2)
+            offset += 4;
+        if (tfhdFlags & 0x8) {
+            defaultSampleDuration = fragment.readUInt32BE(offset);
+            offset += 4;
+        }
+
+        let durationTicks = 0;
+        for (const trun of children.filter(box => box.type === 'trun')) {
+            const trunFlags = flagsOf(fragment, trun.payloadStart);
+            const count = fragment.readUInt32BE(trun.payloadStart + 4);
+            let trunOffset = trun.payloadStart + 8;
+            if (trunFlags & 0x1)
+                trunOffset += 4;
+            if (trunFlags & 0x4)
+                trunOffset += 4;
+            if (trunFlags & 0x100) {
+                const stride = (trunFlags & 0x100 ? 4 : 0)
+                    + (trunFlags & 0x200 ? 4 : 0)
+                    + (trunFlags & 0x400 ? 4 : 0)
+                    + (trunFlags & 0x800 ? 4 : 0);
+                for (let i = 0; i < count; i++)
+                    durationTicks += fragment.readUInt32BE(trunOffset + i * stride);
+            }
+            else {
+                durationTicks += defaultSampleDuration * count;
+            }
+        }
+        const timescale = timescales.get(trackId);
+        if (timescale && durationTicks)
+            durationSeconds = Math.max(durationSeconds, durationTicks / timescale);
+
+        const tfdt = children.find(box => box.type === 'tfdt');
+        if (tfdt) {
+            const tfdtStart = tfdt.payloadStart;
+            const version = fragment[tfdtStart];
+            const current = version === 1 ? fragment.readBigUInt64BE(tfdtStart + 4) : BigInt(fragment.readUInt32BE(tfdtStart + 4));
+            let baseline = baselines.get(trackId);
+            if (baseline === undefined) {
+                baseline = current;
+                baselines.set(trackId, baseline);
+            }
+            const adjusted = current - baseline;
+            if (version === 1)
+                fragment.writeBigUInt64BE(adjusted, tfdtStart + 4);
+            else
+                fragment.writeUInt32BE(Number(adjusted), tfdtStart + 4);
+        }
+    }
+
+    for (const prft of boxes.filter(box => box.type === 'prft')) {
+        const version = fragment[prft.payloadStart];
+        const trackId = fragment.readUInt32BE(prft.payloadStart + 4);
+        const baseline = baselines.get(trackId);
+        if (baseline === undefined)
+            continue;
+        const mediaTimeOffset = prft.payloadStart + 16;
+        if (version === 1) {
+            const adjusted = fragment.readBigUInt64BE(mediaTimeOffset) - baseline;
+            fragment.writeBigUInt64BE(adjusted, mediaTimeOffset);
+        }
+        else {
+            const adjusted = BigInt(fragment.readUInt32BE(mediaTimeOffset)) - baseline;
+            fragment.writeUInt32BE(Number(adjusted), mediaTimeOffset);
+        }
+    }
+
+    return durationSeconds || DEFAULT_FRAGMENT_DURATION_SECONDS;
+}
+
+function ntpToMs(ntp: bigint | undefined): number | undefined {
+    if (ntp === undefined || ntp < 1n << 32n)
+        return undefined;
+    const seconds = Number(ntp >> 32n) - NTP_EPOCH_OFFSET_SECONDS;
+    const fraction = Number(ntp & 0xffffffffn) / 0x100000000;
+    return (seconds + fraction) * 1000;
+}
+
+export function createCMAFRecordingDelegate(
+    device: ScryptedDevice & VideoCamera & MotionSensor & AudioSensor,
+    console: Console,
+): CMAFRecordingDelegate {
+    return {
+        async *streamClip(request: CMAFClipRequest): AsyncGenerator<CMAFSegment> {
+            const startMs = ntpToMs(request.command.start) ?? Date.now();
+            const prebuffer = Math.min(MAX_PREBUFFER_MS, Math.max(MIN_PREBUFFER_MS, Date.now() - startMs + 6000));
+            console.log('HSV3 CMAF stream starting', {
+                cmafSessionId: request.cmafSessionId.toString(),
+                startMs,
+                prebuffer,
+            });
+
+            const media = await device.getVideoStream({
+                destination: 'remote-recorder',
+                video: {
+                    codec: 'h264',
+                    alternateCodecs: ['h264', 'h265'],
+                },
+                audio: {
+                    codec: 'aac',
+                },
+                prebuffer,
+                container: 'mp4',
+            });
+            const ffmpegInput = JSON.parse((await mediaManager.convertMediaObjectToBuffer(media, ScryptedMimeTypes.FFmpegInput)).toString()) as FFmpegInput;
+            const noAudio = ffmpegInput.mediaStreamOptions && ffmpegInput.mediaStreamOptions.audio === null;
+            const audioCodec = ffmpegInput.mediaStreamOptions?.audio?.codec;
+            const videoCodec = ffmpegInput.mediaStreamOptions?.video?.codec;
+            const isHevc = videoCodec?.toLowerCase() === 'h265' || videoCodec?.toLowerCase() === 'hevc';
+            const isAac = audioCodec?.toLowerCase().includes('aac');
+            const needsFFmpeg = !ffmpegInput.url.startsWith('tcp://')
+                || ffmpegInput.container !== 'mp4'
+                || noAudio
+                || (!noAudio && !isAac);
+
+            let session: FFmpegFragmentedMP4Session & { socket?: Duplex };
+            if (!needsFFmpeg) {
+                const socketUrl = new URL(ffmpegInput.url);
+                const socket = net.connect(parseInt(socketUrl.port), socketUrl.hostname);
+                session = {
+                    socket,
+                    cp: undefined,
+                    generator: parseFragmentedMP4(socket, 30000),
+                };
+            }
+            else {
+                const inputArguments: string[] = [];
+                if (audioCodec?.toLowerCase() === 'opus')
+                    inputArguments.push('-c:a', 'libopus');
+                inputArguments.push(...ffmpegInput.inputArguments);
+                if (noAudio) {
+                    const silence = path.resolve(process.env.SCRYPTED_PLUGIN_VOLUME, 'zip/unzipped/fs/silence.mp4');
+                    inputArguments.push('-re', '-stream_loop', '-1', '-i', silence);
+                }
+
+                const audioArgs = (!noAudio && !isAac)
+                    ? ['-acodec', 'aac', '-b:a', '64k', '-ar', '32k', '-ac', '1']
+                    : ['-acodec', 'copy', '-bsf:a', 'aac_adtstoasc'];
+                const videoArgs = ['-vcodec', 'copy'];
+                if (isHevc)
+                    videoArgs.push('-tag:v', 'hvc1', '-write_prft', 'wallclock');
+
+                session = await startFFMPegFragmentedMP4Session(inputArguments, audioArgs, videoArgs, console);
+            }
+
+            const cleanup = () => {
+                session.socket?.destroy();
+                safeKillFFmpeg(session.cp);
+            };
+
+            let onAbort: (() => void) | undefined;
+            const abortPromise = new Promise<{ aborted: true }>(resolve => {
+                onAbort = () => resolve({ aborted: true });
+                if (request.signal.aborted)
+                    onAbort();
+                else
+                    request.signal.addEventListener('abort', onAbort, { once: true });
+            });
+            const iterator = session.generator[Symbol.asyncIterator]();
+
+            try {
+                let initParts: Buffer[] = [];
+                let yieldedInit = false;
+                let pending: Buffer[] = [];
+                let skipFirstFragment = !!ffmpegInput.mediaStreamOptions?.prebuffer;
+                let timescales = new Map<number, number>();
+                const baselines = new Map<number, bigint>();
+
+                for (;;) {
+                    const next = await Promise.race([iterator.next(), abortPromise]);
+                    if ('aborted' in next || next.done)
+                        break;
+                    const { header, type, data } = next.value;
+
+                    if (!yieldedInit) {
+                        if (isHevc && type === 'prft' && data.length >= 4)
+                            data.writeUIntBE(0, 1, 3);
+                        initParts.push(header, data);
+                        if (type === 'moov') {
+                            const init = Buffer.concat(initParts);
+                            timescales = parseTrackTimescales(init);
+                            yieldedInit = true;
+                            initParts = [];
+                            yield {
+                                type: 'init',
+                                data: init,
+                                startedAt: new Date(startMs),
+                            };
+                        }
+                        continue;
+                    }
+
+                    if (isHevc && type === 'prft' && data.length >= 4)
+                        data.writeUIntBE(0, 1, 3);
+                    pending.push(header, data);
+                    if (type !== 'mdat')
+                        continue;
+
+                    const fragment = Buffer.concat(pending);
+                    pending = [];
+                    if (skipFirstFragment) {
+                        skipFirstFragment = false;
+                        continue;
+                    }
+                    const duration = adjustFragment(fragment, timescales, baselines);
+                    yield {
+                        type: 'media',
+                        data: fragment,
+                        duration,
+                    };
+                }
+            }
+            catch (e) {
+                console.log('HSV3 CMAF stream error', e);
+                throw e;
+            }
+            finally {
+                if (onAbort)
+                    request.signal.removeEventListener('abort', onAbort);
+                cleanup();
+                await iterator.return?.().catch(() => undefined);
+                console.log('HSV3 CMAF stream finished', { cmafSessionId: request.cmafSessionId.toString() });
+            }
+        },
+        handleUploadResult(cmafSessionId, error, detail) {
+            console.log('HSV3 CMAF upload result:', { cmafSessionId: cmafSessionId.toString(), error, detail });
+        },
+    };
+}
