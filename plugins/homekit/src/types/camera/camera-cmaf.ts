@@ -117,8 +117,12 @@ function adjustFragment(fragment: Buffer, timescales: Map<number, number>, basel
             if (trunFlags & 0x4)
                 trunOffset += 4;
             if (trunFlags & 0x100) {
+                const stride = (trunFlags & 0x100 ? 4 : 0)
+                    + (trunFlags & 0x200 ? 4 : 0)
+                    + (trunFlags & 0x400 ? 4 : 0)
+                    + (trunFlags & 0x800 ? 4 : 0);
                 for (let i = 0; i < count; i++)
-                    durationTicks += fragment.readUInt32BE(trunOffset + i * 4);
+                    durationTicks += fragment.readUInt32BE(trunOffset + i * stride);
             }
             else {
                 durationTicks += defaultSampleDuration * count;
