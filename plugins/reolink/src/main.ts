@@ -605,9 +605,11 @@ class ReolinkCamera extends RtspSmartCamera implements Camera, DeviceProvider, R
                     ret.emit('data', JSON.stringify(ai.data));
 
                     if (!ai.value) {
-                        if (!hasSucceeded)
+                        // A hub or NVR answers without a value while the camera is disconnected.
+                        // Keep checking, slowly, so detections resume when it comes back.
+                        if (!hasSucceeded && !isDeviceNvr(deviceInfo))
                             return;
-                        await sleep(1000);
+                        await sleep(hasSucceeded ? 1000 : 10000);
                         continue;
                     }
 
