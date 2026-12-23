@@ -865,6 +865,7 @@ async function start(mainFilename: string, options?: {
 
     const hookUpgrade = (server: net.Server | tls.Server) => {
         server.on('upgrade', (req, socket, upgradeHead) => {
+            socket.on('error', () => socket.destroy());
             (req as any).upgradeHead = upgradeHead;
 
             // middleware and route handlers expect a real ServerResponse.
