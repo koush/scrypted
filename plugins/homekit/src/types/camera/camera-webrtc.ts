@@ -88,6 +88,24 @@ class HomeKitSignalingSession implements RTCSignalingSession {
         disableTrickle: true,
         proxy: true,
         userAgent: 'HomeKit iOS',
+        capabilities: {
+            // HKSV3 video is H.265. H.264 remains as a fallback.
+            video: {
+                codecs: [
+                    { mimeType: 'video/H265', clockRate: 90000 },
+                    { mimeType: 'video/H264', clockRate: 90000 },
+                ],
+                headerExtensions: [],
+            },
+            audio: {
+                codecs: [
+                    { mimeType: 'audio/opus', clockRate: 48000, channels: 2 },
+                    { mimeType: 'audio/PCMU', clockRate: 8000, channels: 1 },
+                    { mimeType: 'audio/PCMA', clockRate: 8000, channels: 1 },
+                ],
+                headerExtensions: [],
+            },
+        },
     };
     __proxy_props = { options: this.options };
     offer = new Deferred<string>();

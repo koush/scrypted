@@ -485,7 +485,7 @@ export function parseOptions(options: RTCSignalingOptions) {
         // not actually seem to confirm the level. the level is merely a hint
         // to make a rough guess as to the decoding capability of the client.
         ?.find(codec => {
-            let sdpFmtpLine = codec.sdpFmtpLine.toLowerCase();
+            let sdpFmtpLine = codec.sdpFmtpLine?.toLowerCase() || '';
             for (const hex of highProfilesHex) {
                 if (sdpFmtpLine.includes(`profile-level-id=${hex}`))
                     return true;
