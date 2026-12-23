@@ -37,11 +37,21 @@ function delayWorkerExit(f: ReturnType<WebRTCPlugin['createTrackedFork']>) {
 }
 
 class WebRTCMixin extends SettingsMixinDeviceBase<RTCSignalingClient & VideoCamera & RTCSignalingChannel & Intercom> implements RTCSignalingChannel, VideoCamera, Intercom {
-    storageSettings = new StorageSettings(this, {});
+    storageSettings = new StorageSettings(this, {
+        preferH265: {
+            title: 'Prefer H.265',
+            description: 'Offer H.265 to the camera, with H.264 as the fallback. This may prevent cloud cameras (such as Ring) from transcoding H.265 to H.264 on their servers, which adds latency. Consumers of this stream must support H.265 or transcode it. For HomeKit, use HomeKit Secure Video 3.',
+            type: 'boolean',
+            defaultValue: false,
+        },
+    });
     webrtcIntercom: Promise<Intercom>;
 
     constructor(public plugin: WebRTCPlugin, options: SettingsMixinDeviceOptions<RTCSignalingClient & RTCSignalingChannel & Settings & VideoCamera & Intercom>) {
         super(options);
+
+        // only applies when this mixin negotiates the stream with the camera.
+        this.storageSettings.settings.preferH265.hide = !this.mixinDeviceInterfaces.includes(ScryptedInterface.RTCSignalingChannel);
     }
 
     async startIntercom(media: MediaObject): Promise<void> {
@@ -172,6 +182,7 @@ class WebRTCMixin extends SettingsMixinDeviceBase<RTCSignalingClient & VideoCame
                 mediaStreamOptions: this.createVideoStreamOptions(),
                 startRTCSignalingSession: (session) => this.mixinDevice.startRTCSignalingSession(session),
                 maximumCompatibilityMode: this.plugin.storageSettings.values.maximumCompatibilityMode,
+                preferH265: this.storageSettings.values.preferH265,
             });
 
             const intercom = getIntercom();
@@ -726,6 +737,7 @@ export async function fork() {
             mediaStreamOptions: ResponseMediaStreamOptions,
             startRTCSignalingSession: (session: RTCSignalingSession) => Promise<RTCSessionControl | undefined>,
             maximumCompatibilityMode: boolean,
+            preferH265?: boolean,
         }): Promise<RTCPeerConnectionPipe> {
             try {
                 const ret = await createRTCPeerConnectionSource({
@@ -734,6 +746,7 @@ export async function fork() {
                     mediaStreamOptions: options.mediaStreamOptions,
                     startRTCSignalingSession: (session) => options.startRTCSignalingSession(session),
                     maximumCompatibilityMode: options.maximumCompatibilityMode,
+                    preferH265: options.preferH265,
                 });
                 ret.pcClose().finally(() => delayProcessExit());
                 return ret;

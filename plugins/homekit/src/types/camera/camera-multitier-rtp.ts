@@ -12,6 +12,7 @@ import dgram from 'dgram';
 import { Socket } from 'net';
 import { RtpForwarderProcess, RtpTracks, startRtpForwarderProcess } from '../../../../webrtc/src/rtp-forwarders';
 import { AudioStreamingSamplerate, CameraController, MultiTierPrepareStreamRequest, MultiTierRTPStreamingDelegate, RTPSRTPParameters, SecureVideoVideoTier } from '../../hap';
+import { getDebugMode } from './camera-debug-mode-storage';
 import { createCameraStreamSender } from './camera-streaming-srtp-sender';
 
 const videoPayloadType = 99;
@@ -401,7 +402,9 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
                         session.audioSenders.set(audioSSRC, audioSender);
                     }
                     tracks.audio = {
-                        codecCopy: 'opus', payloadType: audioPayloadType, packetSize: 400,
+                        // The sender timestamps every packet as 20ms. Sources with other packet
+                        // durations (such as Ring, 60ms) need to be transcoded.
+                        codecCopy: getDebugMode(storage).audio ? 'transcode' : 'opus', payloadType: audioPayloadType, packetSize: 400,
                         encoderArguments: ['-c:a', 'libopus', '-application', 'lowdelay', '-frame_duration', '20', '-ar', '16000', '-b:a', '24k', '-ac', '1'],
                         onRtp: buffer => {
                             if (!active())

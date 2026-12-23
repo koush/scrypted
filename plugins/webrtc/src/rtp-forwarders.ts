@@ -376,6 +376,10 @@ export async function startRtpForwarderProcess(console: Console, ffmpegInput: FF
     }
     else {
         console.log('video codec/container not matched, transcoding:', videoCodec, JSON.stringify(ffmpegInput));
+        // see the libopus comment above, the native opus decoder must also be avoided
+        // when audio and video are transcoded together.
+        if (audio && ffmpegInput.mediaStreamOptions?.audio?.codec === 'opus')
+            inputArguments = ['-c:a', 'libopus', ...inputArguments];
     }
 
     let rtpVideoCodec: string;
