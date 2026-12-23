@@ -1,7 +1,6 @@
 import dataclasses
 import inspect
-import random
-import string
+import secrets
 import traceback
 import weakref
 from asyncio.futures import Future
@@ -598,10 +597,8 @@ class RpcPeer:
             print("unhandled rpc error", self.peerName, e)
             pass
 
-    randomDigits = string.ascii_uppercase + string.ascii_lowercase + string.digits
-
     def generateId():
-        return "".join(random.choices(RpcPeer.randomDigits, k=8))
+        return secrets.token_hex(8)
 
     async def createPendingResult(
         self, cb: Callable[[str, Callable[[Exception], None]], None]
