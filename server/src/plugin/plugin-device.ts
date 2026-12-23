@@ -328,8 +328,12 @@ export class PluginDeviceProxyHandler implements PrimitiveProxyHandler<any> {
         if (p === RefreshSymbol || p === QueryInterfaceSymbol)
             return new Proxy(() => p, this);
 
-        if (ScryptedInterfaceDescriptors[ScryptedInterface.ScryptedDevice]!.methods.includes(prop))
+        if (ScryptedInterfaceDescriptors[ScryptedInterface.ScryptedDevice]!.methods.includes(prop)) {
+            const acl: AccessControls = RpcPeer.activeRpcPeer?.tags?.acl;
+            if (acl && prop !== 'probe')
+                acl.deny();
             return (this as any)[p].bind(this);
+        }
 
         return new Proxy(() => prop, this);
     }
