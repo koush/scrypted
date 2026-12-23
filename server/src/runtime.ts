@@ -290,7 +290,7 @@ export class ScryptedRuntime extends PluginHttp<HttpPluginData> {
 
     async getEndpointPluginData(req: Request, endpoint: string, isUpgrade: boolean, isEngineIOEndpoint: boolean): Promise<HttpPluginData | undefined> {
         const ret = await this.getPluginForEndpoint(endpoint);
-        if (req.url.indexOf('/engine.io/api') !== -1)
+        if (req.path.indexOf('/engine.io/api') !== -1)
             return ret;
 
         const { pluginDevice } = ret;
@@ -322,6 +322,7 @@ export class ScryptedRuntime extends PluginHttp<HttpPluginData> {
         }
         pluginHost.ws[id] = ws;
 
+        ws.on('error', () => ws.terminate());
         ws.on('message', async (message) => {
             try {
                 pluginHost.remote.ioEvent(id, 'message', message)
