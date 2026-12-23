@@ -98,7 +98,15 @@ class ClusterSetup:
         self, peer: rpc.RpcPeer, value: Any, sourceKey: str = None
     ):
         properties: dict = rpc.RpcPeer.prepareProxyProperties(value) or {}
-        clusterEntry = properties.get("__cluster", None)
+        clusterEntry = getClusterObject(properties)
+
+        if clusterEntry:
+            try:
+                if self.computeClusterObjectHash(clusterEntry) != clusterEntry.get("sha256", None):
+                    clusterEntry = None
+            except:
+                clusterEntry = None
+
         proxyId: str
         existing = peer.localProxied.get(value, None)
         if existing:
@@ -111,7 +119,7 @@ class ClusterSetup:
         if clusterEntry:
             if (
                 isClusterAddress(clusterEntry.get("address", None))
-                and self.clusterPort == clusterEntry["port"]
+                and self.clusterPort == clusterEntry.get("port", None)
                 and sourceKey != clusterEntry.get("sourceKey", None)
             ):
                 clusterEntry = None
@@ -198,6 +206,26 @@ class ClusterSetup:
         del self.peer.params["initializeCluster"]
 
     def computeClusterObjectHash(self, o: ClusterObject) -> str:
+        if not isinstance(o, dict):
+            raise Exception("invalid cluster object")
+        if not isinstance(o.get("id"), str) or not o["id"]:
+            raise Exception("invalid cluster object id")
+        address = o.get("address", None)
+        if address is not None and (
+            not isinstance(address, str) or not address or ":" in address
+        ):
+            raise Exception("invalid cluster object address")
+        port = o.get("port", None)
+        if not isinstance(port, (int, float)) or isinstance(port, bool):
+            raise Exception("invalid cluster object port")
+        sourceKey = o.get("sourceKey", None)
+        if sourceKey is not None and (
+            not isinstance(sourceKey, str) or not sourceKey
+        ):
+            raise Exception("invalid cluster object source key")
+        proxyId = o.get("proxyId", None)
+        if not isinstance(proxyId, str) or not proxyId:
+            raise Exception("invalid cluster object proxy id")
         m = hashlib.sha256()
         m.update(
             bytes(

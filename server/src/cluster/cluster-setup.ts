@@ -325,7 +325,17 @@ export function setupCluster(peer: RpcPeer) {
 
     const onProxySerialization = (peer: RpcPeer, value: any, sourceKey: string) => {
         const properties = RpcPeer.prepareProxyProperties(value) || {};
-        let clusterEntry: ClusterObject | undefined = properties.__cluster;
+        let clusterEntry = getClusterObject(properties);
+
+        if (clusterEntry) {
+            try {
+                if (computeClusterObjectHash(clusterEntry, clusterSecret) !== clusterEntry.sha256)
+                    clusterEntry = undefined;
+            }
+            catch (e) {
+                clusterEntry = undefined;
+            }
+        }
 
         // ensure globally stable proxyIds.
         // worker threads will embed their pid and tid in the proxy id for cross worker fast path.
