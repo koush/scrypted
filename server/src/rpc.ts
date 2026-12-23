@@ -381,7 +381,6 @@ export class RpcPeer {
         return props;
     }
 
-    static readonly RANDOM_DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
     static readonly RPC_RESULT_ERROR_NAME = 'RPCResultError';
     static readonly PROPERTY_PROXY_ID = '__proxy_id';
     static readonly PROPERTY_PROXY_PEER = '__proxy_peer';
@@ -452,7 +451,9 @@ export class RpcPeer {
     }
 
     static generateId() {
-        return [...new Array(8)].map(() => RpcPeer.RANDOM_DIGITS.charAt(Math.floor(Math.random() * RpcPeer.RANDOM_DIGITS.length))).join('');
+        const bytes = new Uint8Array(8);
+        globalThis.crypto.getRandomValues(bytes);
+        return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
     }
 
     createPendingResult(method: string, cb: (id: string, reject: (e: Error) => void) => void): Promise<any> {
