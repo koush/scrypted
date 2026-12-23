@@ -680,7 +680,7 @@ export class GoogleSmartDeviceAccess extends ScryptedDeviceBase implements Oauth
                         }, 30);
                         setTimeout(() => camera.motionDetected = false, 30000);
                         if (events['sdm.devices.events.CameraPerson.Person']) {
-                            this.onDeviceEvent(ScryptedInterface.ObjectDetection, {
+                            camera.onDeviceEvent(ScryptedInterface.ObjectDetector, {
                                 timestamp: Date.now(),
                                 detections: [
                                     {
