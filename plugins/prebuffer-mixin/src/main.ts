@@ -458,12 +458,13 @@ class PrebufferSession {
       );
     }
 
+    const rtspUrlHint = 'Replace localhost with the Scrypted server address if needed. Append ?prebuffer=0 to skip buffered playback.';
     settings.push({
       group,
       subgroup,
       key: 'rtspRebroadcastUrl',
       title: 'RTSP Rebroadcast Url',
-      description: 'The RTSP URL of the rebroadcast stream. Substitute localhost as appropriate.',
+      description: rtspUrlHint,
       readonly: true,
       value: `rtsp://localhost:${this.mixin.streamSettings.storageSettings.values.rebroadcastPort}/${this.rtspServerPath}`,
     });
@@ -472,7 +473,7 @@ class PrebufferSession {
       subgroup,
       key: 'rtspRebroadcastMutedUrl',
       title: 'RTSP Rebroadcast Url (Muted)',
-      description: 'The RTSP URL of the muted rebroadcast stream. Substitute localhost as appropriate.',
+      description: rtspUrlHint,
       readonly: true,
       value: `rtsp://localhost:${this.mixin.streamSettings.storageSettings.values.rebroadcastPort}/${this.rtspServerMutedPath}`,
     });
@@ -814,7 +815,7 @@ class PrebufferSession {
     isActiveClient: boolean,
     session: ParserSession<PrebufferParsers>,
     socketPromise: Promise<Duplex>,
-    requestedPrebuffer: number,
+    requestedPrebuffer?: number,
     filter?: (chunk: StreamChunk, prebuffer: boolean) => StreamChunk,
   }) {
     const { isActiveClient, session, socketPromise, requestedPrebuffer } = options;
@@ -899,6 +900,10 @@ class PrebufferSession {
 
     // socket.on('error', e => this.console.log('client stream ended'));
 
+    // Skip replay entirely for live-only clients. A 0 ms window can still
+    // include packets buffered in the same millisecond.
+    if (requestedPrebuffer === undefined)
+      return;
 
     const now = Date.now();
     const prebufferContainer: PrebufferStreamChunk[] = this.rtspPrebuffer;
@@ -1187,11 +1192,13 @@ class PrebufferMixin extends SettingsMixinDeviceBase<VideoCamera> implements Vid
       this.console.log('external rtsp client', client.localAddress, client.localPort);
 
       let prebufferSession: PrebufferSession;
+      let liveOnly = false;
 
       const server = new RtspServer(client, undefined, false, async (method, url, headers, rawMessage) => {
         server.checkRequest = undefined;
 
         const u = new URL(url);
+        liveOnly = u.searchParams.get('prebuffer') === '0';
 
         for (const session of this.sessions.values()) {
           if (u.pathname === '/' + session.rtspServerPath) {
@@ -1228,7 +1235,9 @@ class PrebufferMixin extends SettingsMixinDeviceBase<VideoCamera> implements Vid
         }
         const session = await prebufferSession.parserSessionPromise;
 
-        const requestedPrebuffer = Math.max(4000, prebufferSession.getDetectedIdrInterval() || 4000);;
+        const requestedPrebuffer = liveOnly
+          ? undefined
+          : Math.max(4000, prebufferSession.getDetectedIdrInterval() || 4000);
 
         prebufferSession.handleRebroadcasterClient({
           findSyncFrame: true,
