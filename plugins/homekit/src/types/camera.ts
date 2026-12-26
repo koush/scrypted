@@ -121,6 +121,8 @@ addSupportedType({
                     configuration = newConfiguration;
                 },
                 handleRecordingStreamRequest(streamId: number): AsyncGenerator<RecordingPacket> {
+                    if (secureVideo3)
+                        console.log('HSV3 HDS recording request accepted');
                     const ret = handleFragmentsRequests(streamId, device, configuration, console, homekitPlugin, 
                         () => openRecordingStreams.has(streamId));
                     openRecordingStreams.set(streamId, ret);
