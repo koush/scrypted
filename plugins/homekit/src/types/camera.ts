@@ -204,7 +204,7 @@ addSupportedType({
                 createCMAFRecordingDelegate(device, console),
                 tiers => createMultiTierRtpDelegate(device, tiers, console, storage),
                 tiers => createHomeKitWebRTCDelegate(systemManager.getDeviceById<RTCSignalingChannel>(device.id), console, tiers[0]),
-                device.resolution)
+                device.resolution, twoWayAudio)
             : new CameraController({
                 cameraStreamCount: 8,
                 delegate,
