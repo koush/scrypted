@@ -29,7 +29,7 @@ const { deviceManager, endpointManager, systemManager } = sdk;
 
 export const DEFAULT_SENDER_ID = '827888101440';
 const SCRYPTED_SERVER = localStorage.getItem('scrypted-server') || 'home.scrypted.app';
-const SCRYPTED_TUNNEL_SERVER = localStorage.getItem('scrypted-server') || 'tunnel.scrypted.app';
+const SCRYPTED_TUNNEL_SERVER = localStorage.getItem('scrypted-server') || 'home.scrypted.app';
 const SCRYPTED_SERVER_PORT = 4001;
 
 const SCRYPTED_CLOUD_MESSAGE_PATH = '/_punch/cloudmessage';
@@ -870,7 +870,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                 const query = qsparse(url.searchParams);
                 if (query.registration_secret === this.storageSettings.values.registrationSecret) {
                     res.writeHead(200);
-                    this.serverCallback(port, SCRYPTED_SERVER_PORT, SCRYPTED_TUNNEL_SERVER);
+                    this.serverCallback(port);
                 }
                 else {
                     res.writeHead(401);
@@ -972,9 +972,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                 if (Date.now() < backoff + 5000)
                     return;
                 backoff = Date.now();
-                const { address } = message;
-                const [serverHost, serverPort] = address?.split(':') || [SCRYPTED_TUNNEL_SERVER, SCRYPTED_SERVER_PORT];
-                this.serverCallback(port, Number(serverPort), serverHost);
+                this.serverCallback(port);
             }
         });
 
@@ -1001,20 +999,21 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         }
     }
 
-    serverCallback(port: number, serverPort: number, serverHost: string) {
+    serverCallback(port: number) {
         const random = Math.random().toString(36).substring(2);
         this.console.log('scrypted server requested a connection:', random);
 
-        this.ensureReverseConnections(serverPort, serverHost);
+        this.ensureReverseConnections(SCRYPTED_SERVER_PORT, SCRYPTED_TUNNEL_SERVER);
 
-        const client = tls.connect(serverPort, serverHost, {
-            rejectUnauthorized: false,
+        const client = tls.connect(SCRYPTED_SERVER_PORT, SCRYPTED_TUNNEL_SERVER);
+        client.on('error', e => {
+            this.console.error('scrypted server connection error', e);
         });
         client.on('close', () => this.console.log('scrypted server connection ended:', random));
         client.write(this.serverIdentifier + '\n');
         const mux: any = new bpmux.BPMux(client as any);
         mux.on('handshake', async (socket: Duplex) => {
-            this.ensureReverseConnections(serverPort, serverHost);
+            this.ensureReverseConnections(SCRYPTED_SERVER_PORT, SCRYPTED_TUNNEL_SERVER);
 
             this.console.warn('mux connection required');
 
