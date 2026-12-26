@@ -34,6 +34,7 @@ const SCRYPTED_TUNNEL_SERVER = localStorage.getItem('scrypted-server') || 'tunne
 const SCRYPTED_SERVER_PORT = 4001;
 
 const SCRYPTED_CLOUD_MESSAGE_PATH = '/_punch/cloudmessage';
+const registrationTimeout = 15_000;
 
 class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings, MediaConverter, HttpRequestHandler {
     cloudflareTunnel: string;
@@ -425,10 +426,17 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         }
         else {
             if (!this.cloudflareTunnelHost) {
-                ip = (await httpFetch({
-                    url: `https://${SCRYPTED_SERVER}/_punch/ip`,
-                    responseType: 'json',
-                })).body.ip;
+                try {
+                    ip = (await httpFetch({
+                        url: `https://${SCRYPTED_SERVER}/_punch/ip`,
+                        responseType: 'json',
+                        timeout: registrationTimeout,
+                    })).body.ip;
+                }
+                catch (e) {
+                    this.console.warn('Scrypted Cloud IP lookup failed', e.message);
+                    return;
+                }
             }
 
             if (this.cloudflareTunnelHost)
@@ -680,6 +688,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                     Authorization: `Bearer ${token_info}`
                 },
                 responseType: 'json',
+                timeout: registrationTimeout,
             })
             const error = response.body?.error;
             if (error) {
