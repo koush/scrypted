@@ -29,7 +29,7 @@ const { deviceManager, endpointManager, systemManager } = sdk;
 
 export const DEFAULT_SENDER_ID = '827888101440';
 const SCRYPTED_SERVER = localStorage.getItem('scrypted-server') || 'home.scrypted.app';
-const SCRYPTED_TUNNEL_SERVER = localStorage.getItem('scrypted-server') || 'home.scrypted.app';
+const SCRYPTED_TUNNEL_SERVER = localStorage.getItem('scrypted-server') || 'tunnel.scrypted.app';
 const SCRYPTED_SERVER_PORT = 4001;
 
 const SCRYPTED_CLOUD_MESSAGE_PATH = '/_punch/cloudmessage';
@@ -1005,7 +1005,9 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
 
         this.ensureReverseConnections(SCRYPTED_SERVER_PORT, SCRYPTED_TUNNEL_SERVER);
 
-        const client = tls.connect(SCRYPTED_SERVER_PORT, SCRYPTED_TUNNEL_SERVER);
+        const client = tls.connect(SCRYPTED_SERVER_PORT, SCRYPTED_TUNNEL_SERVER, {
+            servername: net.isIP(SCRYPTED_TUNNEL_SERVER) ? undefined : SCRYPTED_TUNNEL_SERVER,
+        });
         client.on('error', e => {
             this.console.error('scrypted server connection error', e);
         });
@@ -1245,6 +1247,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
     async createReverseConnection(serverPort: number, serverHost: string) {
         const client = tls.connect(serverPort, serverHost, {
             rejectUnauthorized: false,
+            servername: net.isIP(serverHost) ? undefined : serverHost,
         });
         this.reverseConnections.add(client);
         const random = Math.random().toString(36).substring(2);
