@@ -1075,29 +1075,43 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
             return;
         }
 
-        const address = await waitForTunnelReady(child, exited, url, tunnel);
+        const ready = await waitForTunnelReady(child, exited, url, tunnel);
         if (this.cloudflared.stopRequested || !this.storageSettings.values.cloudflareEnabled)
             return;
-        if (!address || child.killed || child.exitCode !== null || child.signalCode !== null)
+        if (!ready || child.killed || child.exitCode !== null || child.signalCode !== null)
             throw new Error(`cloudflared exited before establishing a tunnel (code=${child.exitCode}, signal=${child.signalCode})`);
 
+        const { address, connectedAt } = ready;
         this.cloudflareTunnel = address;
         this.updateExternalAddresses();
         this.console.log(`cloudflare url mapped ${address} to ${tunnelUrl}`);
         this.startHealthCheck(child);
         await exited;
-        if (!this.cloudflared.stopRequested)
-            this.console.warn('cloudflared exited after connecting', { code: child.exitCode, signal: child.signalCode });
+        if (this.cloudflared.stopRequested || !this.storageSettings.values.cloudflareEnabled)
+            return;
+
+        // Keep consecutive short-lived connections in the same backoff cycle.
+        const connectedMs = Math.floor(performance.now() - connectedAt);
+        if (connectedMs < 60_000)
+            throw new Error(`cloudflared exited after only ${connectedMs} ms connected (code=${child.exitCode}, signal=${child.signalCode})`);
+        this.console.warn('cloudflared exited after connecting', { connectedMs, code: child.exitCode, signal: child.signalCode });
     }
 
     private async stopCloudflared() {
         if (!this.cloudflared)
             return;
+        clearInterval(this.healthCheckInterval);
+        this.healthCheckInterval = undefined;
         const { child, exited } = this.cloudflared;
         if (!child.killed && child.exitCode === null && child.signalCode === null)
             child.kill();
         await exited;
         this.cloudflared = undefined;
+        // Withdraw a published address before sleeping between attempts.
+        if (this.cloudflareTunnel) {
+            this.cloudflareTunnel = undefined;
+            this.updateExternalAddresses();
+        }
     }
 
     private async startCloudflared(quickTunnelPort: number) {
@@ -1111,6 +1125,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
             try {
                 if (!this.storageSettings.values.cloudflareEnabled) {
                     this.console.log('cloudflared is disabled.');
+                    this.updateExternalAddresses();
                     continue;
                 }
 
@@ -1211,7 +1226,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                     numOfAttempts: 1000,
                     maxDelay: 300000,
                     retry: async (error, attempt) => {
-                        this.console.warn('cloudflared startup failed', { attempt, message: error.message });
+                        this.console.warn('cloudflared attempt failed', { attempt, message: error.message });
                         // A failed attempt can still own a live process (e.g. an invalid tunnel config).
                         await this.stopCloudflared();
                         return this.storageSettings.values.cloudflareEnabled;
@@ -1223,11 +1238,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                 this.console.error('cloudflared error', e);
             }
             finally {
-                clearInterval(this.healthCheckInterval);
-                this.healthCheckInterval = undefined;
                 await this.stopCloudflared();
-                this.cloudflareTunnel = undefined;
-                this.updateExternalAddresses();
             }
         } while (this.storageSettings.values.cloudflareEnabled);
         this.cloudflaredRunning = false;

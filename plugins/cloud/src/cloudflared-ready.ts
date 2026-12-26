@@ -11,8 +11,9 @@ export async function waitForTunnelReady(
     url: string | Promise<string>,
     tunnel?: EventEmitter,
 ) {
-    const connected = new Deferred<void>();
-    const onConnected = () => connected.resolve();
+    // The first connection starts the stability window, even if the URL arrives later.
+    const connected = new Deferred<number>();
+    const onConnected = () => connected.resolve(performance.now());
     tunnel?.once('connected', onConnected);
 
     // Also recognize the binary's success message on either stream, including
@@ -34,8 +35,7 @@ export async function waitForTunnelReady(
         const ready = Promise.resolve(url).then(async hostname => {
             if (!hostname)
                 throw new Error('cloudflared returned no tunnel URL');
-            await connected.promise;
-            return hostname;
+            return { address: hostname, connectedAt: await connected.promise };
         });
         // Bound startup even if cloudflared stays alive without connecting.
         return await timeoutPromise(10 * 60 * 1000, Promise.race([ready, exited]));

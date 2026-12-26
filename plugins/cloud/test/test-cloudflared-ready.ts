@@ -27,17 +27,25 @@ test('a configured hostname waits for the first registered connection', async ()
     child.stderr.emit('data', Buffer.from('INF Unregistered tunnel connection\nINF Registered tunnel con'));
     assert.equal(await Promise.race([ready, setImmediate('pending')]), 'pending');
     child.stderr.emit('data', Buffer.from('nection connIndex=0\n'));
-    assert.equal(await ready, url);
+    const result = await ready;
+    assert.ok(result);
+    assert.equal(result.address, url);
     assert.equal(child.stdout.listenerCount('data'), 0);
     assert.equal(child.stderr.listenerCount('data'), 0);
 });
 
 test('a quick tunnel can connect before its URL arrives', async () => {
-    const { tunnel, address, ready } = fixture();
+    const { child, tunnel, address, ready } = fixture();
+    const before = performance.now();
     tunnel.emit('connected');
+    const after = performance.now();
     assert.equal(await Promise.race([ready, setImmediate('pending')]), 'pending');
+    child.stderr.emit('data', Buffer.from('INF Registered tunnel connection connIndex=1\n'));
     address.resolve(url);
-    assert.equal(await ready, url);
+    const result = await ready;
+    assert.ok(result);
+    assert.equal(result.address, url);
+    assert.ok(result.connectedAt >= before && result.connectedAt <= after);
 });
 
 test('a URL alone is insufficient if the child exits before connecting', async () => {
