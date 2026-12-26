@@ -9,7 +9,6 @@ import child_process from "child_process";
 import fs from 'fs';
 import { mkdirp } from 'mkdirp';
 import net from 'net';
-import path from 'path';
 import { Duplex, Readable, Writable } from 'stream';
 import { } from '../../common';
 import { AudioRecordingCodecType, CameraRecordingConfiguration, RecordingPacket } from '../../hap';
@@ -18,6 +17,7 @@ import { getDebugMode } from "./camera-debug-mode-storage";
 import { HksvVideoClip, VIDEO_CLIPS_NATIVE_ID, getCameraRecordingFiles } from './camera-recording-files';
 import { FORCE_OPUS, checkCompatibleCodec, transcodingDebugModeWarning } from './camera-utils';
 import { NAL_TYPE_DELIMITER, NAL_TYPE_FU_A, NAL_TYPE_IDR, NAL_TYPE_PPS, NAL_TYPE_SEI, NAL_TYPE_SPS, NAL_TYPE_STAP_A } from "./h264-packetizer";
+import { getSilentAudioInputArguments } from './silent-audio';
 
 const { log, mediaManager, deviceManager } = sdk;
 
@@ -188,8 +188,7 @@ export async function* handleFragmentsRequests(streamId: number, device: Scrypte
 
         if (noAudio) {
             console.log(device.name, 'adding dummy audio track');
-            const silence = path.resolve(process.env.SCRYPTED_PLUGIN_VOLUME, 'zip/unzipped/fs/silence.mp4');
-            inputArguments.push('-re', '-stream_loop', '-1', '-i', silence);
+            inputArguments.push(...await getSilentAudioInputArguments(await mediaManager.getFFmpegPath(), process.env.SCRYPTED_PLUGIN_VOLUME, ffmpegInput.mediaStreamOptions?.prebuffer));
         }
 
         let audioArgs: string[];
