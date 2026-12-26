@@ -1182,7 +1182,14 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                     const tunnelStart = Date.now();
                     const deferred = new Deferred<string>();
 
-                    cloudflareTunnel.once('url', url => deferred.resolve(url));
+                    const onUrl = (url: string) => {
+                        // The wrapper also emits the API URL from quick tunnel error messages.
+                        if (url === 'https://api.trycloudflare.com')
+                            return;
+                        cloudflareTunnel.off('url', onUrl);
+                        deferred.resolve(url);
+                    };
+                    cloudflareTunnel.on('url', onUrl);
 
                     const processData = (string: string) => {
                         const lines = string.split('\n');
