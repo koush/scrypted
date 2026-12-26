@@ -12,7 +12,7 @@ export function createSecureVideoController(accessory: Accessory,
     cmafDelegate: CMAFRecordingDelegate,
     createRtpDelegate: (tiers: SecureVideoVideoTier[]) => ReturnType<typeof createMultiTierRtpDelegate>,
     createWebRTCDelegate?: (tiers: SecureVideoVideoTier[]) => ReturnType<typeof createHomeKitWebRTCDelegate>,
-    resolution?: number[]) {
+    resolution?: number[], twoWayAudio = false) {
     const encoding = (width: number, height: number, targetAverageBitrate: number, peakBitrate: number) =>
         ({ width, height, frameRate: 30, targetAverageBitrate, peakBitrate });
     const families = [
@@ -101,7 +101,7 @@ export function createSecureVideoController(accessory: Accessory,
         },
         audio: {
             payloadType: 110,
-            twoWayAudio: true,
+            twoWayAudio,
             tier: {
                 identifier: 1,
                 targetAverageBitrate: 24000,
