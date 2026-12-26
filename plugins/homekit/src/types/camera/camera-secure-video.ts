@@ -1,4 +1,4 @@
-import { Accessory, AudioBitrate, AudioRecordingCodecType, AudioRecordingSamplerate, CameraRecordingDelegate, CameraStreamingDelegate, CameraVideoQuality, Characteristic, H264Level, H264Profile, MediaContainerType, SecureVideoController, SecureVideoVideoTier, Service, StreamTierAudioBitDepth, StreamTierAudioSampleRate, StreamTierVideoCodec, uuid, VideoCodecType } from '../../hap';
+import { Accessory, AudioBitrate, AudioRecordingCodecType, AudioRecordingSamplerate, CameraRecordingDelegate, CameraSensorIntent, CameraStreamingDelegate, CameraVideoQuality, Characteristic, H264Level, H264Profile, MediaContainerType, SecureVideoController, SecureVideoSensorOptions, SecureVideoVideoTier, Service, StreamTierAudioBitDepth, StreamTierAudioSampleRate, StreamTierVideoCodec, uuid, VideoCodecType } from '../../hap';
 import type { createMultiTierRtpDelegate } from './camera-multitier-rtp';
 import type { createHomeKitWebRTCDelegate } from './camera-webrtc';
 import type { CMAFRecordingDelegate } from '../../hap';
@@ -6,13 +6,29 @@ import type { CMAFRecordingDelegate } from '../../hap';
 // Toggle and redeploy HomeKit to advertise the experimental CMAF services.
 export const secureVideoCmafEnabled = true;
 
+export interface PackageCamera {
+    id: string;
+    tiers: SecureVideoVideoTier[];
+    snapshot: CameraStreamingDelegate['handleSnapshotRequest'];
+    recordingDelegate: CameraRecordingDelegate;
+    cmafDelegate: CMAFRecordingDelegate;
+    rtpDelegate: ReturnType<typeof createMultiTierRtpDelegate>;
+    webrtcDelegate: ReturnType<typeof createHomeKitWebRTCDelegate>;
+}
+
+function wrapSnapshot(snapshot: CameraStreamingDelegate['handleSnapshotRequest'], { width, height }: SecureVideoVideoTier): SecureVideoSensorOptions['snapshot'] {
+    return request => new Promise((resolve, reject) => {
+        snapshot(request || { width, height }, (error, image) => error ? reject(error) : resolve(image));
+    });
+}
+
 export function createSecureVideoController(accessory: Accessory,
     snapshot: CameraStreamingDelegate['handleSnapshotRequest'], console: Console,
     recordingDelegate: CameraRecordingDelegate,
     cmafDelegate: CMAFRecordingDelegate,
     createRtpDelegate: (tiers: SecureVideoVideoTier[]) => ReturnType<typeof createMultiTierRtpDelegate>,
     createWebRTCDelegate?: (tiers: SecureVideoVideoTier[]) => ReturnType<typeof createHomeKitWebRTCDelegate>,
-    resolution?: number[]) {
+    resolution?: number[], packageCamera?: PackageCamera) {
     const encoding = (width: number, height: number, targetAverageBitrate: number, peakBitrate: number) =>
         ({ width, height, frameRate: 30, targetAverageBitrate, peakBitrate });
     const families = [
@@ -89,6 +105,20 @@ export function createSecureVideoController(accessory: Accessory,
     };
     const userAgent = `HKSV/3.0 Scrypted-HomeKit-1.0 (${userAgentField(Characteristic.Manufacturer)}; ${userAgentField(Characteristic.Model)}; ${userAgentField(Characteristic.FirmwareRevision)})`;
     const controller = new SecureVideoController({
+        additionalSensors: packageCamera && [{
+            sensor: {
+                uuid: uuid.generate(`${accessory.UUID}:package:${packageCamera.id}`),
+                intent: CameraSensorIntent.PACKAGE,
+                width: packageCamera.tiers[0].width,
+                height: packageCamera.tiers[0].height,
+            },
+            video: { codec: StreamTierVideoCodec.H265, payloadType: 99, tiers: packageCamera.tiers },
+            rtp: { delegate: packageCamera.rtpDelegate },
+            webrtc: { delegate: packageCamera.webrtcDelegate, maxSessions: 16 },
+            recording: { delegate: packageCamera.recordingDelegate },
+            ingest: secureVideoCmafEnabled ? { delegate: packageCamera.cmafDelegate } : undefined,
+            snapshot: wrapSnapshot(packageCamera.snapshot, packageCamera.tiers[0]),
+        }],
         sensor: {
             uuid: uuid.generate(`${accessory.UUID}:sensor`),
             width,
@@ -162,25 +192,17 @@ export function createSecureVideoController(accessory: Accessory,
             userAgent,
         } : undefined,
         motionService,
-        snapshot(request) {
-            return new Promise((resolve, reject) => {
-                snapshot(request || { width: tiers[0].width, height: tiers[0].height }, (error, image) => {
-                    if (error) {
-                        reject(error);
-                    }
-                    else {
-                        resolve(image);
-                    }
-                });
-            });
-        },
+        snapshot: wrapSnapshot(snapshot, tiers[0]),
     });
-    if (webrtcDelegate)
-        webrtcDelegate.onSessionEnded = id => controller.endWebRTCSession(id);
+    const lenses = [{ controller, rtpDelegate, webrtcDelegate }];
+    if (packageCamera)
+        lenses.push({ controller: controller.additionalSensors[0], rtpDelegate: packageCamera.rtpDelegate, webrtcDelegate: packageCamera.webrtcDelegate });
+    for (const { controller, webrtcDelegate } of lenses) {
+        if (webrtcDelegate)
+            webrtcDelegate.onSessionEnded = id => controller.endWebRTCSession(id);
+    }
     // Stop live media immediately when the controller's privacy/streaming gates close.
-    const configureServices = controller.configureServices.bind(controller);
-    controller.configureServices = () => {
-        configureServices();
+    const watchStreaming = ({ controller, rtpDelegate }: typeof lenses[number]) => {
         controller.multiTierStreamManagementService.getCharacteristic(Characteristic.StatusActive)
             .on('change', change => { if (!change.newValue) rtpDelegate.stopAll(); });
         const checkWebRTCStreaming = () => {
@@ -196,10 +218,17 @@ export function createSecureVideoController(accessory: Accessory,
                 controller.globalOperatingModeService.getCharacteristic(characteristic).on('change', checkWebRTCStreaming);
         }
     };
+    const configureServices = controller.configureServices.bind(controller);
+    controller.configureServices = () => {
+        configureServices();
+        lenses.forEach(watchStreaming);
+    };
     const remove = controller.handleControllerRemoved.bind(controller);
     controller.handleControllerRemoved = () => {
-        rtpDelegate.stopAll();
-        webrtcDelegate?.stopAll();
+        for (const { rtpDelegate, webrtcDelegate } of lenses) {
+            rtpDelegate.stopAll();
+            webrtcDelegate?.stopAll();
+        }
         remove();
     };
     return controller;

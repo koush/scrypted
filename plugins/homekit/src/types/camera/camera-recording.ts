@@ -15,6 +15,7 @@ import { } from '../../common';
 import { AudioRecordingCodecType, CameraRecordingConfiguration, RecordingPacket } from '../../hap';
 import type { HomeKitPlugin } from "../../main";
 import { getDebugMode } from "./camera-debug-mode-storage";
+import { MultiLensRecording, packageVideoEncoder, silentRecordingTracks } from './camera-package';
 import { HksvVideoClip, VIDEO_CLIPS_NATIVE_ID, getCameraRecordingFiles } from './camera-recording-files';
 import { FORCE_OPUS, checkCompatibleCodec, transcodingDebugModeWarning } from './camera-utils';
 import { NAL_TYPE_DELIMITER, NAL_TYPE_FU_A, NAL_TYPE_IDR, NAL_TYPE_PPS, NAL_TYPE_SEI, NAL_TYPE_SPS, NAL_TYPE_STAP_A } from "./h264-packetizer";
@@ -116,7 +117,8 @@ async function checkMp4StartsWithKeyFrame(console: Console, mp4: Buffer) {
 }
 
 export async function* handleFragmentsRequests(streamId: number, device: ScryptedDevice & VideoCamera & MotionSensor & AudioSensor,
-    configuration: CameraRecordingConfiguration, console: Console, homekitPlugin: HomeKitPlugin, isOpen: () => boolean): AsyncGenerator<RecordingPacket> {
+    configuration: CameraRecordingConfiguration, console: Console, homekitPlugin: HomeKitPlugin, isOpen: () => boolean,
+    multiLens?: MultiLensRecording): AsyncGenerator<RecordingPacket> {
 
     // homekitPlugin.storageSettings.values.lastKnownHomeHub = connection.remoteAddress;
 
@@ -128,28 +130,32 @@ export async function* handleFragmentsRequests(streamId: number, device: Scrypte
 
     // request more than needed, and determine what to do with the fragments after receiving them.
     const prebuffer = configuration.prebufferLength * 2.5;
+    const recordAudio = multiLens?.recordingAudioActive();
 
     const media = await device.getVideoStream({
         destination: 'remote-recorder',
         video :{
-            codec: 'h264',
+            codec: multiLens ? 'h265' : 'h264',
             alternateCodecs: ['h264', 'h265'],
         },
-        audio: {
+        audio: recordAudio === false ? null : {
             codec: 'aac',
         },
         prebuffer,
         container: 'mp4',
     });
     const ffmpegInput = JSON.parse((await mediaManager.convertMediaObjectToBuffer(media, ScryptedMimeTypes.FFmpegInput)).toString()) as FFmpegInput;
-    const noAudio = ffmpegInput.mediaStreamOptions && ffmpegInput.mediaStreamOptions.audio === null;
+    const noAudio = multiLens ? !recordAudio || !ffmpegInput.mediaStreamOptions?.audio : ffmpegInput.mediaStreamOptions?.audio === null;
     const audioCodec = ffmpegInput.mediaStreamOptions?.audio?.codec;
     const videoCodec = ffmpegInput.mediaStreamOptions?.video?.codec;
 
-    const isHevc = videoCodec?.toLowerCase() === 'h265' || videoCodec?.toLowerCase() === 'hevc';
+    const packageEncoder = multiLens?.packageTier && packageVideoEncoder(ffmpegInput.mediaStreamOptions?.video, multiLens.packageTier, iframeIntervalSeconds);
+    const isHevc = !!packageEncoder || videoCodec?.toLowerCase() === 'h265' || videoCodec?.toLowerCase() === 'hevc';
 
     const isDefinitelyNotAAC = !audioCodec || audioCodec.toLowerCase().indexOf('aac') === -1;
-    const needsFFmpeg = debugMode.video || debugMode.video
+    // Multi-lens upload commands reference producer timestamps. Even a ready-made
+    // fMP4 prebuffer can lack PRFT, so remux both feeds to supply it.
+    const needsFFmpeg = !!multiLens || debugMode.video
         || !ffmpegInput.url.startsWith('tcp://')
         || ffmpegInput.container !== 'mp4'
         || noAudio;
@@ -224,10 +230,13 @@ export async function* handleFragmentsRequests(streamId: number, device: Scrypte
         }
 
         const videoArgs: string[] = [];
-        if (debugMode.video) {
-            if (debugMode.video) {
-                videoArgs.push(...getDebugModeH264EncoderArgs());
-            }
+        if (multiLens && noAudio)
+            videoArgs.push(...silentRecordingTracks(inputArguments));
+        if (packageEncoder) {
+            videoArgs.push(...packageEncoder, '-tag:v', 'hvc1');
+        }
+        else if (debugMode.video && !multiLens?.packageTier) {
+            videoArgs.push(...getDebugModeH264EncoderArgs());
             const videoRecordingFilter = `scale=w='min(${configuration.videoCodec.resolution[0]},iw)':h=-2`;
             addVideoFilterArguments(videoArgs, videoRecordingFilter);
             videoArgs.push(
@@ -251,7 +260,7 @@ export async function* handleFragmentsRequests(streamId: number, device: Scrypte
         }
 
         // The HSV3 HDS receiver expects producer reference time on media fragments.
-        if (isHevc)
+        if (isHevc || multiLens)
             videoArgs.push('-write_prft', 'wallclock');
 
         console.log(`motion recording starting`);
@@ -325,7 +334,7 @@ export async function* handleFragmentsRequests(streamId: number, device: Scrypte
         let moov: Buffer[];
 
         for await (const box of generator) {
-            if (!isOpen())
+            if (!isOpen() || (recordAudio && !multiLens.recordingAudioActive()))
                 return;
             
             const { header, type, data } = box;
@@ -353,7 +362,7 @@ export async function* handleFragmentsRequests(streamId: number, device: Scrypte
 
             // tvOS 27 requires zero prft flags for HSV3 recording; FFmpeg's 0x18 flags
             // cause fragment date extraction to fail and can crash homed.
-            if (isHevc && type === 'prft' && data.length >= 4)
+            if ((isHevc || multiLens) && type === 'prft' && data.length >= 4)
                 data.writeUIntBE(0, 1, 3);
 
             // every moov/moof frame designates an iframe?

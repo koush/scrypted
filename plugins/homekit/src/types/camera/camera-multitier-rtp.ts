@@ -13,6 +13,7 @@ import { Socket } from 'net';
 import { RtpForwarderProcess, RtpTracks, startRtpForwarderProcess } from '../../../../webrtc/src/rtp-forwarders';
 import { AudioStreamingSamplerate, CameraController, MultiTierPrepareStreamRequest, MultiTierRTPStreamingDelegate, RTPSRTPParameters, SecureVideoVideoTier } from '../../hap';
 import { createCameraStreamSender } from './camera-streaming-srtp-sender';
+import { packageVideoEncoder } from './camera-package';
 
 const videoPayloadType = 99;
 const audioPayloadType = 110;
@@ -45,6 +46,7 @@ interface Session {
     ended: Deferred<void>;
     timeout?: NodeJS.Timeout;
     forwarder?: RtpForwarderProcess;
+    videoTier?: number;
     feedback?: MediaStreamFeedback;
     videoClock?: { start: number; base: number; sourceTimestamp: number; ticks: number };
     videoSenders: Map<number, ReturnType<typeof createCameraStreamSender>>;
@@ -54,7 +56,7 @@ interface Session {
     talkback?: { server: RtspServer, track: string };
 }
 
-export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera & Intercom, tiers: SecureVideoVideoTier[], console: Console, storage?: Storage) {
+export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera & Intercom, tiers: SecureVideoVideoTier[], console: Console, storage?: Storage, packageCamera = false) {
     const sessions = new Map<string, Session>();
     let intercomOwner: Session;
 
@@ -281,7 +283,7 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
             const tier = tiers.find(t => t.identifier === request.videoTier);
             if (!tier || (request.audioTier !== undefined && request.audioTier !== 1))
                 throw new Error('Unknown multi-tier stream tier');
-            if (session.forwarder) {
+            if (session.forwarder && (!packageCamera || session.videoTier === request.videoTier)) {
                 refreshTimeout(session);
                 await session.feedback?.reconfigureStream({
                     video: {
@@ -293,6 +295,7 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
                 return;
             }
             const generation = ++session.generation;
+            session.videoTier = request.videoTier;
             const active = () => !session.ended.finished && session.generation === generation;
             session.forwarder?.kill();
             session.forwarder = undefined;
@@ -374,11 +377,16 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
                         },
                     },
                 };
+                const packageEncoder = packageCamera && packageVideoEncoder(input.mediaStreamOptions?.video, tier);
+                if (packageEncoder) {
+                    tracks.video.codecCopy = 'transcode';
+                    tracks.video.encoderArguments = packageEncoder;
+                }
                 if (ffmpegSender) {
                     const video = tracks.video;
                     // Force the FFmpeg path even when the source is native HEVC.
                     video.codecCopy = 'transcode';
-                    if (input.mediaStreamOptions?.video?.codec === 'h265')
+                    if (!packageEncoder && input.mediaStreamOptions?.video?.codec === 'h265')
                         video.encoderArguments = ['-c:v', 'copy', '-bsf:v', 'dump_extra'];
                     const address = session.request.addressVersion === 'ipv6'
                         ? `[${session.request.targetAddress}]` : session.request.targetAddress;

@@ -5,6 +5,7 @@ import net from 'net';
 import path from 'path';
 import { Duplex } from 'stream';
 import type { CMAFClipRequest, CMAFRecordingDelegate, CMAFSegment } from '../../hap';
+import { MultiLensRecording, packageVideoEncoder, silentRecordingTracks } from './camera-package';
 
 const { mediaManager } = sdk;
 
@@ -53,6 +54,25 @@ function readBoxes(buffer: Buffer, start = 0, end = buffer.length): Box[] {
 
 function flagsOf(buffer: Buffer, payloadStart: number): number {
     return buffer.readUIntBE(payloadStart + 1, 3);
+}
+
+// The package recording tier can have a different profile and level from
+// the live stream. Use its HEVC decoder configuration in the HLS playlist.
+function hevcCodec(init: Buffer) {
+    const start = init.indexOf('hvcC') + 4;
+    if (start < 8 || start + 13 > init.length || init[start] !== 1)
+        return 'hvc1';
+    const profile = init[start + 1];
+    const space = ['', 'A', 'B', 'C'][profile >> 6];
+    let compatibility = 0;
+    const flags = init.readUInt32BE(start + 2);
+    for (let bit = 0; bit < 32; bit++)
+        compatibility = (compatibility << 1) | ((flags >>> bit) & 1);
+    const constraints = [...init.subarray(start + 6, start + 12)];
+    while (constraints[constraints.length - 1] === 0)
+        constraints.pop();
+    return ['hvc1', space + (profile & 31), (compatibility >>> 0).toString(16),
+        (profile & 32 ? 'H' : 'L') + init[start + 12], ...constraints.map(byte => byte.toString(16).padStart(2, '0'))].join('.');
 }
 
 function parseTrackTimescales(init: Buffer): Map<number, number> {
@@ -181,6 +201,7 @@ function ntpToMs(ntp: bigint | undefined): number | undefined {
 export function createCMAFRecordingDelegate(
     device: ScryptedDevice & VideoCamera & MotionSensor & AudioSensor,
     console: Console,
+    multiLens?: MultiLensRecording,
 ): CMAFRecordingDelegate {
     return {
         async *streamClip(request: CMAFClipRequest): AsyncGenerator<CMAFSegment> {
@@ -192,25 +213,28 @@ export function createCMAFRecordingDelegate(
                 prebuffer,
             });
 
+            const packageTier = multiLens?.packageTier;
+            const recordAudio = multiLens?.recordingAudioActive();
             const media = await device.getVideoStream({
                 destination: 'remote-recorder',
                 video: {
-                    codec: 'h264',
+                    codec: packageTier ? 'h265' : 'h264',
                     alternateCodecs: ['h264', 'h265'],
                 },
-                audio: {
+                audio: recordAudio === false ? null : {
                     codec: 'aac',
                 },
                 prebuffer,
                 container: 'mp4',
             });
             const ffmpegInput = JSON.parse((await mediaManager.convertMediaObjectToBuffer(media, ScryptedMimeTypes.FFmpegInput)).toString()) as FFmpegInput;
-            const noAudio = ffmpegInput.mediaStreamOptions && ffmpegInput.mediaStreamOptions.audio === null;
+            const noAudio = multiLens ? !recordAudio || !ffmpegInput.mediaStreamOptions?.audio : ffmpegInput.mediaStreamOptions?.audio === null;
             const audioCodec = ffmpegInput.mediaStreamOptions?.audio?.codec;
             const videoCodec = ffmpegInput.mediaStreamOptions?.video?.codec;
-            const isHevc = videoCodec?.toLowerCase() === 'h265' || videoCodec?.toLowerCase() === 'hevc';
+            const packageEncoder = packageTier && packageVideoEncoder(ffmpegInput.mediaStreamOptions?.video, packageTier, DEFAULT_FRAGMENT_DURATION_SECONDS);
+            const isHevc = !!packageEncoder || videoCodec?.toLowerCase() === 'h265' || videoCodec?.toLowerCase() === 'hevc';
             const isAac = audioCodec?.toLowerCase().includes('aac');
-            const needsFFmpeg = !ffmpegInput.url.startsWith('tcp://')
+            const needsFFmpeg = !!packageEncoder || !ffmpegInput.url.startsWith('tcp://')
                 || ffmpegInput.container !== 'mp4'
                 || noAudio
                 || (!noAudio && !isAac);
@@ -238,7 +262,9 @@ export function createCMAFRecordingDelegate(
                 const audioArgs = (!noAudio && !isAac)
                     ? ['-acodec', 'aac', '-b:a', '64k', '-ar', '32k', '-ac', '1']
                     : ['-acodec', 'copy', '-bsf:a', 'aac_adtstoasc'];
-                const videoArgs = ['-vcodec', 'copy'];
+                const videoArgs = packageEncoder || ['-vcodec', 'copy'];
+                if (multiLens && noAudio)
+                    videoArgs.push(...silentRecordingTracks(inputArguments));
                 if (isHevc)
                     videoArgs.push('-tag:v', 'hvc1', '-write_prft', 'wallclock');
 
@@ -270,7 +296,7 @@ export function createCMAFRecordingDelegate(
 
                 for (;;) {
                     const next = await Promise.race([iterator.next(), abortPromise]);
-                    if ('aborted' in next || next.done)
+                    if ('aborted' in next || next.done || (recordAudio && !multiLens.recordingAudioActive()))
                         break;
                     const { header, type, data } = next.value;
 
@@ -286,6 +312,12 @@ export function createCMAFRecordingDelegate(
                             yield {
                                 type: 'init',
                                 data: init,
+                                media: packageTier && {
+                                    codecs: hevcCodec(init),
+                                    width: packageTier.width,
+                                    height: packageTier.height,
+                                    bitrate: packageTier.targetAverageBitrate * 1000,
+                                },
                                 startedAt: new Date(startMs),
                             };
                         }
