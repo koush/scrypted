@@ -25,6 +25,7 @@
         "../../plugins/ffmpeg-camera/src/common.ts",
         "../../plugins/homekit/src/types/camera/jitter-buffer.ts",
         "../../plugins/onvif/src/onvif-intercom.ts",
+        "../../plugins/rtsp/src/redact-url.ts",
         "../../plugins/rtsp/src/rtsp.ts",
         "../../plugins/webrtc/src/rtp-forwarders.ts",
         "../../server/src/deferred.ts",
