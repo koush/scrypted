@@ -80,7 +80,11 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                 "Disabled",
             ],
             defaultValue: 'Default',
-            onPut: () => this.scheduleRefreshPortForward(),
+            onPut: (oldMode, newMode) => {
+                if (oldMode !== newMode)
+                    this.storageSettings.values.lastPersistedUpnpPort = undefined;
+                this.scheduleRefreshPortForward();
+            },
         },
         hostname: {
             title: 'Hostname',
@@ -336,7 +340,12 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                 this.sendRegistrationId(registrationId);
             });
 
-            this.upnpInterval = setInterval(() => this.refreshPortForward(), 30 * 60 * 1000);
+            // Stagger periodic checks after synchronized plugin updates. Renew within the UPnP lease.
+            const interval = 30 * 60 * 1000;
+            this.upnpInterval = setTimeout(() => {
+                this.upnpInterval = setInterval(() => this.refreshPortForward(), interval);
+                this.refreshPortForward();
+            }, crypto.randomInt(60 * 1000, interval));
             this.refreshPortForward();
         }
 
@@ -432,17 +441,19 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
 
         this.console.log(`Scrypted Cloud routing to https://${ip}:${upnpPort}`);
 
-        // the ip is not sent, but should be checked to see if it changed.
-        if (this.storageSettings.values.lastPersistedUpnpPort !== upnpPort || ip !== this.storageSettings.values.lastPersistedIp) {
-            this.console.log('Registering IP and Port', ip, upnpPort);
+        // A direct port can change independently of Cloudflare. Default mode sends no direct port.
+        const registrationPort = this.getAuthority().port ?? upnpPort;
+        if (this.storageSettings.values.lastPersistedUpnpPort !== registrationPort || ip !== this.storageSettings.values.lastPersistedIp) {
+            this.console.log('Registering IP and Port', ip, registrationPort);
 
             const data = await this.sendRegistrationId(await this.getCachedRegistrationId());
-            if (data?.error)
+            if (!data?.success)
                 return;
             if (ip !== 'localhost' && ip !== data.ip_address && ip !== this.cloudflareTunnelHost) {
                 this.log.a(`Scrypted Cloud could not verify the IP Address of your custom domain ${this.storageSettings.values.hostname}.`);
             }
             this.storageSettings.values.lastPersistedIp = ip;
+            this.storageSettings.values.lastPersistedUpnpPort = registrationPort;
         }
     }
 
@@ -680,7 +691,6 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
 
             this.console.log('registered', response.body);
             this.storageSettings.values.lastPersistedRegistrationId = registration_id;
-            this.storageSettings.values.lastPersistedUpnpPort = authority.port;
             return response.body;
         }
         catch (e) {
