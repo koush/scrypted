@@ -1003,7 +1003,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         const random = Math.random().toString(36).substring(2);
         this.console.log('scrypted server requested a connection:', random);
 
-        this.ensureReverseConnections(SCRYPTED_SERVER_PORT, SCRYPTED_TUNNEL_SERVER);
+        this.ensureReverseConnections();
 
         const client = tls.connect(SCRYPTED_SERVER_PORT, SCRYPTED_TUNNEL_SERVER, {
             servername: net.isIP(SCRYPTED_TUNNEL_SERVER) ? undefined : SCRYPTED_TUNNEL_SERVER,
@@ -1015,7 +1015,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         client.write(this.serverIdentifier + '\n');
         const mux: any = new bpmux.BPMux(client as any);
         mux.on('handshake', async (socket: Duplex) => {
-            this.ensureReverseConnections(SCRYPTED_SERVER_PORT, SCRYPTED_TUNNEL_SERVER);
+            this.ensureReverseConnections();
 
             this.console.warn('mux connection required');
 
@@ -1238,26 +1238,28 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         return serverIdentifier;
     }
 
-    ensureReverseConnections(serverPort: number, serverHost: string) {
+    ensureReverseConnections() {
         while (this.reverseConnections.size < 10) {
-            this.createReverseConnection(serverPort, serverHost);
+            this.createReverseConnection();
         }
     }
 
-    async createReverseConnection(serverPort: number, serverHost: string) {
-        const client = tls.connect(serverPort, serverHost, {
-            rejectUnauthorized: false,
-            servername: net.isIP(serverHost) ? undefined : serverHost,
+    async createReverseConnection() {
+        const client = tls.connect(SCRYPTED_SERVER_PORT, SCRYPTED_TUNNEL_SERVER, {
+            servername: net.isIP(SCRYPTED_TUNNEL_SERVER) ? undefined : SCRYPTED_TUNNEL_SERVER,
         });
         this.reverseConnections.add(client);
         const random = Math.random().toString(36).substring(2);
         let claimed = false;
+        client.on('error', e => {
+            this.console.error('scrypted server reverse connection error:', random, e);
+        });
         client.on('close', () => {
             this.console.log('scrypted server reverse connection ended:', random);
             this.reverseConnections.delete(client);
 
             if (claimed)
-                this.ensureReverseConnections(serverPort, serverHost);
+                this.ensureReverseConnections();
         });
 
         client.write(`reverse:${this.serverIdentifier}\n`);
