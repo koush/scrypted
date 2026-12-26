@@ -18,7 +18,7 @@ import { ScriptCore, ScriptCoreNativeId, newScript } from './script-core';
 import { TerminalService, TerminalServiceNativeId, newTerminalService } from './terminal-service';
 import { UsersCore, UsersNativeId } from './user';
 
-const { deviceManager, endpointManager } = sdk;
+const { deviceManager } = sdk;
 
 interface RoutedHttpRequest extends HttpRequest {
     params: { [key: string]: string };
@@ -93,7 +93,6 @@ class ScryptedCore extends ScryptedDeviceBase implements HttpRequestHandler, Dev
             }
         },
     });
-    indexHtml: string;
 
     constructor() {
         super();
@@ -106,8 +105,6 @@ class ScryptedCore extends ScryptedDeviceBase implements HttpRequestHandler, Dev
         checkLxc();
 
         this.storageSettings.settings.releaseChannel.hide = process.env.SCRYPTED_INSTALL_ENVIRONMENT !== 'lxc-docker';
-
-        this.indexHtml = readFileAsString('dist/index.html');
 
         (async () => {
             await deviceManager.onDeviceDiscovered(
@@ -319,7 +316,7 @@ class ScryptedCore extends ScryptedDeviceBase implements HttpRequestHandler, Dev
     async releaseDevice(id: string, nativeId: string): Promise<void> {
     }
 
-    async handlePublicFinal(request: HttpRequest, response: HttpResponse) {
+    handlePublicFinal(request: HttpRequest, response: HttpResponse) {
         // need to strip off the query.
         const incomingPathname = request.url.split('?')[0];
 
@@ -330,31 +327,7 @@ class ScryptedCore extends ScryptedDeviceBase implements HttpRequestHandler, Dev
             return;
         }
 
-        if (request.url !== '/index.html') {
-            response.sendFile("dist" + incomingPathname);
-            return;
-        }
-
-        // the rel hrefs (manifest, icons) are pulled in a web worker which does not
-        // have cookies. need to attach auth info to them.
-        try {
-            const endpoint = await endpointManager.getPublicCloudEndpoint();
-            const u = new URL(endpoint);
-
-            const rewritten = this.indexHtml
-                .replace('href="manifest.json"', `href="manifest.json${u.search}"`)
-                .replace('href="img/icons/apple-touch-icon-152x152.png"', `href="img/icons/apple-touch-icon-152x152.png${u.search}"`)
-                .replace('href="img/icons/safari-pinned-tab.svg"', `href="img/icons/safari-pinned-tab.svg${u.search}"`)
-                ;
-            response.send(rewritten, {
-                headers: {
-                    'Content-Type': 'text/html',
-                }
-            });
-        }
-        catch (e) {
-            response.sendFile("dist" + incomingPathname);
-        }
+        response.sendFile("dist" + incomingPathname);
     }
 
     async onRequest(request: HttpRequest, response: HttpResponse) {
@@ -368,7 +341,7 @@ class ScryptedCore extends ScryptedDeviceBase implements HttpRequestHandler, Dev
 
         if (request.isPublicEndpoint) {
             await new Promise(resolve => this.publicRouter(normalizedRequest, response, resolve));
-            await this.handlePublicFinal(normalizedRequest, response);
+            this.handlePublicFinal(normalizedRequest, response);
         }
         else {
             await new Promise(resolve => this.router(normalizedRequest, response, resolve));
