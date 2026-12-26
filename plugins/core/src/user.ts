@@ -28,7 +28,9 @@ export class User extends ScryptedDeviceBase implements Settings, ScryptedUser {
         },
     });
 
-    _admin!: boolean;
+    // Cached admin flag for this account, populated once by getAdmin() and never refreshed.
+    // Private so any code reaching into the cache fails to compile; call getAdmin() instead.
+    private _admin!: boolean;
     async getAdmin() {
         if (this._admin !== undefined)
             return this._admin;
@@ -173,6 +175,9 @@ export class UsersCore extends ScryptedDeviceBase implements Readme, DeviceProvi
     async createDevice(settings: DeviceCreatorSettings): Promise<string> {
         const { username, password, admin } = settings;
         const usersService = await sdk.systemManager.getComponent('users');
+        const users: DBUser[] = await usersService.getAllUsers();
+        if (users.some(user => user.username === username))
+            throw new Error(`User ${username} already exists.`);
         const nativeId = `user:${username}`;
         const aclId = await sdk.deviceManager.onDeviceDiscovered({
             providerNativeId: this.nativeId,
