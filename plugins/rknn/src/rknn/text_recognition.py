@@ -168,7 +168,7 @@ class RKNNRecognition(RKNNText):
         self.postprocess_func = postprocess
 
 
-async def prepare_text_result(d: ObjectDetectionResult, image: scrypted_sdk.Image, skew_angle: float):
+async def prepare_text_result(d: ObjectDetectionResult, image: scrypted_sdk.Image, skew_angle: float, deskew_height: float):
     textImage = await crop_text(d, image)
 
     skew_height_change = calculate_y_change(d["boundingBox"][3], skew_angle)
@@ -176,9 +176,9 @@ async def prepare_text_result(d: ObjectDetectionResult, image: scrypted_sdk.Imag
     textImage = skew_image(textImage, skew_angle)
     # crop skew_height_change from top
     if skew_height_change > 0:
-        textImage = textImage.crop((0, 0, textImage.width, textImage.height - skew_height_change))
+        textImage = textImage.crop((0, 0, textImage.width, deskew_height))
     elif skew_height_change < 0:
-        textImage = textImage.crop((0, -skew_height_change, textImage.width, textImage.height))
+        textImage = textImage.crop((0, textImage.height - deskew_height, textImage.width, textImage.height))
 
     new_height = 48
     new_width = int(textImage.width * new_height / textImage.height)
@@ -208,8 +208,8 @@ class TextRecognition(TextRecognition):
     detection: RKNNDetection
     recognition: RKNNRecognition
 
-    def __init__(self, nativeId=None, cpu=""):
-        super().__init__(nativeId)
+    def __init__(self, plugin=None, nativeId=None, cpu=""):
+        super().__init__(plugin, nativeId)
 
         model_download = model_download_tmpl.format("ppocrv4_det", cpu)
         model_file = os.path.basename(model_download)
@@ -250,10 +250,10 @@ class TextRecognition(TextRecognition):
         return self.create_detection_result(predictions, src_size, cvss)
 
     async def setLabel(
-        self, d: ObjectDetectionResult, image: scrypted_sdk.Image, skew_angle: float
+        self, d: ObjectDetectionResult, image: scrypted_sdk.Image, skew_angle: float, deskew_height: float
     ):
         try:
-            image_tensor = await prepare_text_result(d, image, skew_angle)
+            image_tensor = await prepare_text_result(d, image, skew_angle, deskew_height)
             preds = await asyncio.wrap_future(
                 self.recognition.detect(image_tensor), loop=asyncio.get_event_loop()
             )

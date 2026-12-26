@@ -131,7 +131,7 @@ class RKNNPlugin(PredictPlugin, DeviceProvider):
     async def getDevice(self, nativeId: str) -> TextRecognition:
         try:
             if nativeId == TEXT_RECOGNITION_NATIVE_ID:
-                self.text_recognition = self.text_recognition or TextRecognition(nativeId, self.cpu)
+                self.text_recognition = self.text_recognition or TextRecognition(self, nativeId, self.cpu)
                 return self.text_recognition
         except:
             traceback.print_exc()
