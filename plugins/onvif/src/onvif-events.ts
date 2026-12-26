@@ -177,12 +177,8 @@ export async function listenEvents(thisDevice: ScryptedDeviceBase, client: Onvif
         destroy() {
             clearTimeout(binaryTimeout);
             clearTimeout(motionTimeout);
-            try {
-                client.unsubscribe();
-            }
-            catch (e) {
-                console.warn('Error unsubscribing', e);
-            }
+            // unsubscribe is async and logs its own errors. the camera may already be gone, so failing is fine.
+            client.unsubscribe().catch(() => { });
         },
         on(eventName: string | symbol, listener: (...args: any[]) => void) {
             return events.on(eventName, listener);

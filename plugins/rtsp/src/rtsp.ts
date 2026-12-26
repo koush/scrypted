@@ -181,7 +181,14 @@ export abstract class RtspSmartCamera extends RtspCamera {
         const listenerPromise = this.listener = this.listenEvents();
 
         let activityTimeout: NodeJS.Timeout;
-        const restartListener = () => {
+        let restarted = false;
+        const restartListener = (...reason: any[]) => {
+            // destroying the listener can make it emit an error or close, which must not restart it again.
+            if (restarted)
+                return;
+            restarted = true;
+            this.console.error(...reason);
+
             if (listenerPromise === this.listener)
                 this.listener = undefined;
             clearTimeout(activityTimeout);
@@ -195,16 +202,16 @@ export abstract class RtspSmartCamera extends RtspCamera {
             listener = await this.listener;
         }
         catch (e) {
-            this.console.error('listen loop connection failed, restarting listener.', e.message);
-            restartListener();
+            restartListener('listen loop connection failed, restarting listener.', e.message);
             return;
         }
 
         const resetActivityTimeout = () => {
+            if (restarted)
+                return;
             clearTimeout(activityTimeout);
             activityTimeout = setTimeout(() => {
-                this.console.error('listen loop 5m idle timeout, destroying listener.');
-                restartListener();
+                restartListener('listen loop 5m idle timeout, destroying listener.');
             }, 300000);
         }
         resetActivityTimeout();
@@ -216,13 +223,11 @@ export abstract class RtspSmartCamera extends RtspCamera {
         });
 
         listener.on('close', () => {
-            this.console.error('listen loop closed, restarting listener.');
-            restartListener();
+            restartListener('listen loop closed, restarting listener.');
         });
 
         listener.on('error', e => {
-            this.console.error('listen loop error, restarting listener.', e);
-            restartListener();
+            restartListener('listen loop error, restarting listener.', e);
         });
     }
 
