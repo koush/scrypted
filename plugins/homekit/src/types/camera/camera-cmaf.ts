@@ -5,12 +5,11 @@ import net from 'net';
 import path from 'path';
 import { Duplex } from 'stream';
 import type { CMAFClipRequest, CMAFRecordingDelegate, CMAFSegment } from '../../hap';
-import { MultiLensRecording, packageVideoEncoder, silentRecordingTracks } from './camera-package';
+import { MultiLensRecording, packageVideoEncoder, recordingFragmentSeconds, silenceInput, silentRecordingTracks } from './camera-package';
 
 const { mediaManager } = sdk;
 
 const NTP_EPOCH_OFFSET_SECONDS = 2_208_988_800;
-const DEFAULT_FRAGMENT_DURATION_SECONDS = 2;
 const MIN_PREBUFFER_MS = 6000;
 const MAX_PREBUFFER_MS = 10000;
 
@@ -56,23 +55,38 @@ function flagsOf(buffer: Buffer, payloadStart: number): number {
     return buffer.readUIntBE(payloadStart + 1, 3);
 }
 
-// The package recording tier can have a different profile and level from
-// the live stream. Use its HEVC decoder configuration in the HLS playlist.
-function hevcCodec(init: Buffer) {
-    const start = init.indexOf('hvcC') + 4;
-    if (start < 8 || start + 13 > init.length || init[start] !== 1)
-        return 'hvc1';
-    const profile = init[start + 1];
+// A recording can use a different codec and resolution from the advertised live tier.
+function recordingMedia(init: Buffer, bitrate: number) {
+    let boxes = readBoxes(init);
+    for (const type of ['moov', 'trak', 'mdia', 'minf', 'stbl', 'stsd']) {
+        boxes = boxes.filter(box => box.type === type)
+            .flatMap(box => readBoxes(init, box.payloadStart + (type === 'stsd' ? 8 : 0), box.end));
+    }
+    const entry = boxes.find(box => ['hvc1', 'hev1', 'avc1'].includes(box.type));
+    if (!entry || entry.payloadStart + 78 > entry.end)
+        throw new Error('Missing recording video sample entry');
+    const config = readBoxes(init, entry.payloadStart + 78, entry.end).find(box => box.type === 'hvcC' || box.type === 'avcC');
+    if (!config || config.payloadStart + 4 > config.end)
+        throw new Error('Missing recording video codec configuration');
+    const data = init.subarray(config.payloadStart, config.end);
+    const codecs = config.type === 'avcC' ? 'avc1.' + data.toString('hex', 1, 4) : hevcCodec(data, entry.type);
+    return { codecs, width: init.readUInt16BE(entry.payloadStart + 24), height: init.readUInt16BE(entry.payloadStart + 26), bitrate };
+}
+
+function hevcCodec(init: Buffer, codec: string) {
+    if (init.length < 13 || init[0] !== 1)
+        return codec;
+    const profile = init[1];
     const space = ['', 'A', 'B', 'C'][profile >> 6];
     let compatibility = 0;
-    const flags = init.readUInt32BE(start + 2);
+    const flags = init.readUInt32BE(2);
     for (let bit = 0; bit < 32; bit++)
         compatibility = (compatibility << 1) | ((flags >>> bit) & 1);
-    const constraints = [...init.subarray(start + 6, start + 12)];
+    const constraints = [...init.subarray(6, 12)];
     while (constraints[constraints.length - 1] === 0)
         constraints.pop();
-    return ['hvc1', space + (profile & 31), (compatibility >>> 0).toString(16),
-        (profile & 32 ? 'H' : 'L') + init[start + 12], ...constraints.map(byte => byte.toString(16).padStart(2, '0'))].join('.');
+    return [codec, space + (profile & 31), (compatibility >>> 0).toString(16),
+        (profile & 32 ? 'H' : 'L') + init[12], ...constraints.map(byte => byte.toString(16).padStart(2, '0'))].join('.');
 }
 
 function parseTrackTimescales(init: Buffer): Map<number, number> {
@@ -102,11 +116,30 @@ function parseTrackTimescales(init: Buffer): Map<number, number> {
     return timescales;
 }
 
+// FFmpeg stamps buffered fragments at mux time. Anchor the media timeline to the
+// source's reported prebuffer instead, including any discarded lead-in.
+export function createFragmentClock(init: Buffer, startMs: number, timescales = parseTrackTimescales(init)) {
+    let first: number;
+    return (prft: Buffer) => {
+        if (prft.length < (prft[0] === 1 ? 24 : 20))
+            return;
+        const scale = timescales.get(prft.readUInt32BE(4));
+        if (!scale)
+            return;
+        const ticks = prft[0] === 1 ? Number(prft.readBigUInt64BE(16)) : prft.readUInt32BE(16);
+        const ms = ticks * 1000 / scale;
+        first ??= ms;
+        const time = Math.round(startMs + ms - first);
+        prft.writeBigUInt64BE((BigInt(time) + BigInt(NTP_EPOCH_OFFSET_SECONDS) * 1000n) * (1n << 32n) / 1000n, 8);
+        return time;
+    };
+}
+
 function adjustFragment(fragment: Buffer, timescales: Map<number, number>, baselines: Map<number, bigint>): number {
     const boxes = readBoxes(fragment);
     const moof = boxes.find(box => box.type === 'moof');
     if (!moof)
-        return DEFAULT_FRAGMENT_DURATION_SECONDS;
+        return recordingFragmentSeconds;
 
     let durationSeconds = 0;
     for (const traf of readBoxes(fragment, moof.payloadStart, moof.end).filter(box => box.type === 'traf')) {
@@ -187,7 +220,7 @@ function adjustFragment(fragment: Buffer, timescales: Map<number, number>, basel
         }
     }
 
-    return durationSeconds || DEFAULT_FRAGMENT_DURATION_SECONDS;
+    return durationSeconds || recordingFragmentSeconds;
 }
 
 function ntpToMs(ntp: bigint | undefined): number | undefined {
@@ -205,6 +238,8 @@ export function createCMAFRecordingDelegate(
 ): CMAFRecordingDelegate {
     return {
         async *streamClip(request: CMAFClipRequest): AsyncGenerator<CMAFSegment> {
+            if (request.signal.aborted)
+                return;
             const startMs = ntpToMs(request.command.start) ?? Date.now();
             const prebuffer = Math.min(MAX_PREBUFFER_MS, Math.max(MIN_PREBUFFER_MS, Date.now() - startMs + 6000));
             console.log('HSV3 CMAF stream starting', {
@@ -218,7 +253,7 @@ export function createCMAFRecordingDelegate(
             const media = await device.getVideoStream({
                 destination: 'remote-recorder',
                 video: {
-                    codec: packageTier ? 'h265' : 'h264',
+                    codec: multiLens ? 'h265' : 'h264',
                     alternateCodecs: ['h264', 'h265'],
                 },
                 audio: recordAudio === false ? null : {
@@ -227,14 +262,18 @@ export function createCMAFRecordingDelegate(
                 prebuffer,
                 container: 'mp4',
             });
+            const receivedAt = Date.now();
             const ffmpegInput = JSON.parse((await mediaManager.convertMediaObjectToBuffer(media, ScryptedMimeTypes.FFmpegInput)).toString()) as FFmpegInput;
+            if (request.signal.aborted)
+                return;
+            const buffered = ffmpegInput.mediaStreamOptions?.prebuffer || 0;
             const noAudio = multiLens ? !recordAudio || !ffmpegInput.mediaStreamOptions?.audio : ffmpegInput.mediaStreamOptions?.audio === null;
             const audioCodec = ffmpegInput.mediaStreamOptions?.audio?.codec;
             const videoCodec = ffmpegInput.mediaStreamOptions?.video?.codec;
-            const packageEncoder = packageTier && packageVideoEncoder(ffmpegInput.mediaStreamOptions?.video, packageTier, DEFAULT_FRAGMENT_DURATION_SECONDS);
+            const packageEncoder = packageTier && packageVideoEncoder(ffmpegInput.mediaStreamOptions?.video, packageTier, recordingFragmentSeconds);
             const isHevc = !!packageEncoder || videoCodec?.toLowerCase() === 'h265' || videoCodec?.toLowerCase() === 'hevc';
             const isAac = audioCodec?.toLowerCase().includes('aac');
-            const needsFFmpeg = !!packageEncoder || !ffmpegInput.url.startsWith('tcp://')
+            const needsFFmpeg = !!multiLens || !ffmpegInput.url.startsWith('tcp://')
                 || ffmpegInput.container !== 'mp4'
                 || noAudio
                 || (!noAudio && !isAac);
@@ -256,7 +295,7 @@ export function createCMAFRecordingDelegate(
                 inputArguments.push(...ffmpegInput.inputArguments);
                 if (noAudio) {
                     const silence = path.resolve(process.env.SCRYPTED_PLUGIN_VOLUME, 'zip/unzipped/fs/silence.mp4');
-                    inputArguments.push('-re', '-stream_loop', '-1', '-i', silence);
+                    inputArguments.push(...silenceInput(silence, multiLens && buffered));
                 }
 
                 const audioArgs = (!noAudio && !isAac)
@@ -266,7 +305,9 @@ export function createCMAFRecordingDelegate(
                 if (multiLens && noAudio)
                     videoArgs.push(...silentRecordingTracks(inputArguments));
                 if (isHevc)
-                    videoArgs.push('-tag:v', 'hvc1', '-write_prft', 'wallclock');
+                    videoArgs.push('-tag:v', 'hvc1');
+                if (isHevc || multiLens)
+                    videoArgs.push('-write_prft', 'wallclock');
 
                 session = await startFFMPegFragmentedMP4Session(inputArguments, audioArgs, videoArgs, console);
             }
@@ -288,9 +329,11 @@ export function createCMAFRecordingDelegate(
 
             try {
                 let initParts: Buffer[] = [];
-                let yieldedInit = false;
                 let pending: Buffer[] = [];
-                let skipFirstFragment = !!ffmpegInput.mediaStreamOptions?.prebuffer;
+                let skipFirstFragment = !multiLens && !!buffered;
+                let init: Buffer;
+                let clock: ReturnType<typeof createFragmentClock>;
+                let fragmentMs = receivedAt - buffered;
                 let timescales = new Map<number, number>();
                 const baselines = new Map<number, bigint>();
 
@@ -300,32 +343,26 @@ export function createCMAFRecordingDelegate(
                         break;
                     const { header, type, data } = next.value;
 
-                    if (!yieldedInit) {
+                    if (initParts) {
                         if (isHevc && type === 'prft' && data.length >= 4)
                             data.writeUIntBE(0, 1, 3);
                         initParts.push(header, data);
                         if (type === 'moov') {
-                            const init = Buffer.concat(initParts);
+                            init = Buffer.concat(initParts);
                             timescales = parseTrackTimescales(init);
-                            yieldedInit = true;
-                            initParts = [];
-                            yield {
-                                type: 'init',
-                                data: init,
-                                media: packageTier && {
-                                    codecs: hevcCodec(init),
-                                    width: packageTier.width,
-                                    height: packageTier.height,
-                                    bitrate: packageTier.targetAverageBitrate * 1000,
-                                },
-                                startedAt: new Date(startMs),
-                            };
+                            initParts = undefined;
+                            if (multiLens)
+                                clock = createFragmentClock(init, fragmentMs, timescales);
+                            else
+                                yield { type: 'init', data: init, startedAt: new Date(startMs) };
                         }
                         continue;
                     }
 
-                    if (isHevc && type === 'prft' && data.length >= 4)
+                    if ((isHevc || multiLens) && type === 'prft' && data.length >= 4) {
                         data.writeUIntBE(0, 1, 3);
+                        fragmentMs = clock?.(data) ?? fragmentMs;
+                    }
                     pending.push(header, data);
                     if (type !== 'mdat')
                         continue;
@@ -337,6 +374,21 @@ export function createCMAFRecordingDelegate(
                         continue;
                     }
                     const duration = adjustFragment(fragment, timescales, baselines);
+                    if (multiLens && init) {
+                        // Allow a frame of rounding at keyframe boundaries (including AAC padding).
+                        const video = ffmpegInput.mediaStreamOptions?.video;
+                        const frameMs = 1000 / (packageTier?.frameRate || video?.fps || 30);
+                        if (buffered && request.command.start && fragmentMs + duration * 1000 <= startMs + frameMs) {
+                            baselines.clear();
+                            fragmentMs += duration * 1000;
+                            continue;
+                        }
+                        const bitrate = packageTier ? packageTier.targetAverageBitrate * 1000 : video?.bitrate || 1700000;
+                        yield { type: 'init', data: init, media: recordingMedia(init, bitrate), startedAt: new Date(fragmentMs) };
+                        init = undefined;
+                    }
+                    if (request.signal.aborted || (recordAudio && !multiLens.recordingAudioActive()))
+                        return;
                     yield {
                         type: 'media',
                         data: fragment,
@@ -352,7 +404,7 @@ export function createCMAFRecordingDelegate(
                 if (onAbort)
                     request.signal.removeEventListener('abort', onAbort);
                 cleanup();
-                await iterator.return?.().catch(() => undefined);
+                await iterator.return?.(undefined).catch(() => undefined);
                 console.log('HSV3 CMAF stream finished', { cmafSessionId: request.cmafSessionId.toString() });
             }
         },

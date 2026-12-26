@@ -120,23 +120,30 @@ addSupportedType({
         const recordingAudioActive = (): boolean => controller instanceof SecureVideoController && controller.recordingAudioActive;
         function createRecordingDelegate(device: ScryptedDevice & VideoCamera & MotionSensor & AudioSensor, multiLens?: MultiLensRecording): CameraRecordingDelegate {
             let configuration: CameraRecordingConfiguration;
-            const openRecordingStreams = new Map<number, AsyncGenerator<RecordingPacket>>();
+            const streams = new Map<number, AbortController>();
+            function openStream(id: number) {
+                streams.get(id)?.abort();
+                const stream = new AbortController();
+                streams.set(id, stream);
+                return stream.signal;
+            }
+            function closeStream(id: number) {
+                streams.get(id)?.abort();
+                streams.delete(id);
+            }
             return {
                 updateRecordingConfiguration(newConfiguration: CameraRecordingConfiguration) {
                     configuration = newConfiguration;
                 },
                 handleRecordingStreamRequest(streamId: number): AsyncGenerator<RecordingPacket> {
-                    const ret = handleFragmentsRequests(streamId, device, configuration, console, homekitPlugin,
-                        () => openRecordingStreams.get(streamId) === ret, multiLens);
-                    openRecordingStreams.set(streamId, ret);
+                    const ret = handleFragmentsRequests(streamId, device, configuration, console, homekitPlugin, 
+                        openStream(streamId), multiLens);
                     return ret;
                 },
-                acknowledgeStream(streamId) {
-                    openRecordingStreams.delete(streamId);
-                },
+                acknowledgeStream: closeStream,
                 closeRecordingStream(streamId, reason) {
                     console.log(`motion recording closed ${reason > 0 ? `(error code: ${reason})` : ''}`);
-                    openRecordingStreams.delete(streamId);
+                    closeStream(streamId);
                 },
                 updateRecordingActive(active) {
                 },
@@ -151,12 +158,15 @@ addSupportedType({
                     throw new Error('Invalid package camera');
                 const options = await timeoutPromise(5000, child.getVideoStreamOptions());
                 const tiers = packageVideoTiers(options.find(option => option?.video?.width && option.video.height)?.video);
-                const channel: RTCSignalingChannel = child.interfaces.includes(ScryptedInterface.RTCSignalingChannel)
+                const useDoorbellIntercom = twoWayAudio && !child.interfaces.includes(ScryptedInterface.Intercom);
+                const channel: RTCSignalingChannel = !useDoorbellIntercom && child.interfaces.includes(ScryptedInterface.RTCSignalingChannel)
                     ? systemManager.getDeviceById<RTCSignalingChannel>(child.id)
                     : {
                         async startRTCSignalingSession(session) {
                             const stream: RequestMediaStream = options => child.getVideoStream(options);
-                            const media = await sdk.mediaManager.createMediaObject(stream, ScryptedMimeTypes.RequestMediaStream, { sourceId: child.id });
+                            // Keep video on the package lens and return audio on the doorbell.
+                            const sourceId = useDoorbellIntercom ? device.id : child.id;
+                            const media = await sdk.mediaManager.createMediaObject(stream, ScryptedMimeTypes.RequestMediaStream, { sourceId });
                             const channel = await sdk.mediaManager.convertMediaObject<RTCSignalingChannel>(media, ScryptedMimeTypes.RTCSignalingChannel);
                             return channel.startRTCSignalingSession(session);
                         },
@@ -165,9 +175,9 @@ addSupportedType({
                 packageCamera = {
                     id: child.id,
                     tiers,
-                    snapshot: createSnapshotHandler(child, storage, homekitPlugin, console),
-                    rtpDelegate: createMultiTierRtpDelegate(child, tiers, console, storage, true),
-                    webrtcDelegate: createHomeKitWebRTCDelegate(channel, console, tiers[0]),
+                    snapshot: createSnapshotHandler(child, storage, homekitPlugin, console, true),
+                    rtpDelegate: createMultiTierRtpDelegate(child, tiers, console, storage, device),
+                    webrtcDelegate: createHomeKitWebRTCDelegate(channel, console, tiers[0], true),
                     recordingDelegate: createRecordingDelegate(child, recording),
                     cmafDelegate: createCMAFRecordingDelegate(child, console, recording),
                 };
@@ -247,10 +257,10 @@ addSupportedType({
 
         const controller = secureVideo3
             ? createSecureVideoController(accessory, delegate.handleSnapshotRequest, console, recordingDelegate,
-                createCMAFRecordingDelegate(device, console, multiLens),
+                createCMAFRecordingDelegate(device, console, multiLens), packageCamera,
                 tiers => createMultiTierRtpDelegate(device, tiers, console, storage),
                 tiers => createHomeKitWebRTCDelegate(systemManager.getDeviceById<RTCSignalingChannel>(device.id), console, tiers[0]),
-                device.resolution, packageCamera)
+                device.resolution)
             : new CameraController({
                 cameraStreamCount: 8,
                 delegate,

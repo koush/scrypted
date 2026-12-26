@@ -1,5 +1,5 @@
 import { sleep } from "@scrypted/common/src/sleep";
-import sdk, { AudioSensor, Camera, Intercom, Logger, MotionSensor, ScryptedDevice, ScryptedInterface, VideoCamera } from "@scrypted/sdk";
+import sdk, { AudioSensor, Camera, Image, Intercom, Logger, MotionSensor, ScryptedDevice, ScryptedInterface, ScryptedMimeTypes, VideoCamera } from "@scrypted/sdk";
 import throttle from "lodash/throttle";
 import { ResourceRequestReason, SnapshotRequest, SnapshotRequestCallback } from "../../hap";
 import type { HomeKitPlugin } from "../../main";
@@ -13,22 +13,37 @@ function recommendSnapshotPlugin(console: Console, log: Logger, message: string)
     log.a(message);
 }
 
-export function createSnapshotHandler(device: ScryptedDevice & VideoCamera & Camera & MotionSensor & AudioSensor & Intercom, storage: Storage, homekitPlugin: HomeKitPlugin, console: Console) {
+export function createSnapshotHandler(device: ScryptedDevice & VideoCamera & Camera & MotionSensor & AudioSensor & Intercom, storage: Storage, homekitPlugin: HomeKitPlugin, console: Console, packageCamera = false) {
     const takePicture = async (request: SnapshotRequest) => {
         if (!device.interfaces.includes(ScryptedInterface.Camera))
             throw new Error('Camera does not provide native snapshots. Please install the Snapshot Plugin.');
 
         const media = await device.takePicture({
             reason: request.reason === ResourceRequestReason.EVENT ? 'event' : 'periodic',
-            picture: {
+            // Some doorbells size the package image using the main lens's aspect ratio.
+            picture: packageCamera ? undefined : {
                 width: request.width,
                 height: request.height,
             },
         })
+        if (packageCamera && request.width && request.height) {
+            const image = await mediaManager.convertMediaObject<Image>(media, ScryptedMimeTypes.Image).catch(() => undefined);
+            if (image) {
+                try {
+                    const scale = Math.min(1, request.width / image.width, request.height / image.height);
+                    const resize = { width: Math.round(image.width * scale), height: Math.round(image.height * scale) };
+                    return await image.toBuffer({ format: 'jpg', resize });
+                }
+                finally {
+                    await image.close();
+                }
+            }
+        }
         return await mediaManager.convertMediaObjectToBuffer(media, 'image/jpeg');
     }
 
-    homekitPlugin.snapshotThrottles.set(device.id, takePicture);
+    if (!packageCamera)
+        homekitPlugin.snapshotThrottles.set(device.id, takePicture);
 
     async function handleSnapshotRequest(request: SnapshotRequest, callback: SnapshotRequestCallback) {
         try {

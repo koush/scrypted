@@ -26,9 +26,10 @@ export function createSecureVideoController(accessory: Accessory,
     snapshot: CameraStreamingDelegate['handleSnapshotRequest'], console: Console,
     recordingDelegate: CameraRecordingDelegate,
     cmafDelegate: CMAFRecordingDelegate,
+    packageCamera: PackageCamera | undefined,
     createRtpDelegate: (tiers: SecureVideoVideoTier[]) => ReturnType<typeof createMultiTierRtpDelegate>,
     createWebRTCDelegate?: (tiers: SecureVideoVideoTier[]) => ReturnType<typeof createHomeKitWebRTCDelegate>,
-    resolution?: number[], packageCamera?: PackageCamera) {
+    resolution?: number[]) {
     const encoding = (width: number, height: number, targetAverageBitrate: number, peakBitrate: number) =>
         ({ width, height, frameRate: 30, targetAverageBitrate, peakBitrate });
     const families = [
@@ -201,27 +202,14 @@ export function createSecureVideoController(accessory: Accessory,
         if (webrtcDelegate)
             webrtcDelegate.onSessionEnded = id => controller.endWebRTCSession(id);
     }
-    // Stop live media immediately when the controller's privacy/streaming gates close.
-    const watchStreaming = ({ controller, rtpDelegate }: typeof lenses[number]) => {
-        controller.multiTierStreamManagementService.getCharacteristic(Characteristic.StatusActive)
-            .on('change', change => { if (!change.newValue) rtpDelegate.stopAll(); });
-        const checkWebRTCStreaming = () => {
-            if (!controller.streamingAllowed(controller.webrtcStreamManagementService)) {
-                for (const id of controller.activeWebRTCSessions)
-                    controller.endWebRTCSession(id).catch(() => console.log('HSV3 WebRTC cleanup failed'));
-            }
-        };
-        controller.webrtcStreamManagementService.getCharacteristic(Characteristic.StreamingEnabled)
-            .on('change', checkWebRTCStreaming);
-        for (const characteristic of [Characteristic.HomeKitCameraActive, Characteristic.StreamingEnabled, Characteristic.ManuallyDisabled]) {
-            if (controller.globalOperatingModeService?.testCharacteristic(characteristic))
-                controller.globalOperatingModeService.getCharacteristic(characteristic).on('change', checkWebRTCStreaming);
-        }
-    };
+    // Stop prepared RTP sessions too, even if the hub has not sent START yet.
     const configureServices = controller.configureServices.bind(controller);
     controller.configureServices = () => {
         configureServices();
-        lenses.forEach(watchStreaming);
+        for (const { controller, rtpDelegate } of lenses) {
+            controller.multiTierStreamManagementService.getCharacteristic(Characteristic.StatusActive)
+                .on('change', change => { if (!change.newValue) rtpDelegate.stopAll(); });
+        }
     };
     const remove = controller.handleControllerRemoved.bind(controller);
     controller.handleControllerRemoved = () => {

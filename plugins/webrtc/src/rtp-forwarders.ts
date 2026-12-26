@@ -375,7 +375,7 @@ export async function startRtpForwarderProcess(console: Console, ffmpegInput: FF
         }
     }
     else {
-        console.log('video codec/container not matched, transcoding:', videoCodec, JSON.stringify(ffmpegInput));
+        console.log('video codec/container not matched, transcoding:', videoCodec, ffmpegInput.mediaStreamOptions?.video?.codec, ffmpegInput.container);
     }
 
     let rtpVideoCodec: string;

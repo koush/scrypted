@@ -6,6 +6,14 @@ export interface MultiLensRecording {
     recordingAudioActive(): boolean;
 }
 
+export const recordingFragmentSeconds = 2;
+
+// Let the silence track catch up with buffered video, then pace it in real time.
+export function silenceInput(silence: string, prebuffer?: number) {
+    const burst = prebuffer > 0 ? ['-readrate_initial_burst', String(prebuffer / 1000)] : [];
+    return ['-re', ...burst, '-stream_loop', '-1', '-i', silence];
+}
+
 // The source may still include its microphone after audio: null. Map only
 // the silence file appended after the camera's input(s).
 export function silentRecordingTracks(inputArguments: string[]) {
