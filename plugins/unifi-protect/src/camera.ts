@@ -66,7 +66,7 @@ export class UnifiCamera extends ScryptedDeviceBase implements Notifier, Interco
         }
 
         this.updateState(protectCamera);
-        this.console.log(protectCamera);
+        this.protect.debugLog('camera config', protectCamera);
     }
 
     async getPrivacyMasks(): Promise<PrivacyMasks> {
