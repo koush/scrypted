@@ -351,16 +351,18 @@ export class WebRTCPlugin extends AutoenableMixinProvider implements DeviceCreat
         }
 
         const rms = data as RequestMediaStream;
-        const mo = await mediaManager.createMediaObject(rms, ScryptedMimeTypes.RequestMediaStream);
+        const mo = await mediaManager.createMediaObject(rms, ScryptedMimeTypes.RequestMediaStream, { sourceId: options?.sourceId });
         class OnDemandSignalingChannel implements RTCSignalingChannel {
             async startRTCSignalingSession(session: RTCSignalingSession): Promise<RTCSessionControl> {
+                const client = await legacyGetSignalingSessionOptions(session);
                 return createRTCPeerConnectionSink(session, console,
                     undefined,
                     mo,
                     plugin.storageSettings.values.requireOpus,
                     plugin.storageSettings.values.maximumCompatibilityMode,
                     plugin.getRTCConfiguration(),
-                    await plugin.getWeriftConfiguration(),
+                    await plugin.getWeriftConfiguration(client?.disableTurn),
+                    client?.requiresAnswer !== true,
                 );
             }
         }
