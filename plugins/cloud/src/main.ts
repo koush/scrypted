@@ -36,10 +36,8 @@ const SCRYPTED_CLOUD_MESSAGE_PATH = '/_punch/cloudmessage';
 
 class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings, MediaConverter, HttpRequestHandler {
     cloudflareTunnel: string;
-    cloudflared: {
-        url: Promise<string>;
-        child: ChildProcess;
-    };
+    private cloudflared?: { child: ChildProcess, exited: Promise<void> };
+    private cloudflaredRunning = false;
     manager = new PushManager(DEFAULT_SENDER_ID);
     server: http.Server;
     secureServer: https.Server;
@@ -939,9 +937,14 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         const port = (this.server.address() as any).port;
         this.console.log('scrypted cloud server listening on', port);
 
-        this.storageSettings.settings.cloudflareEnabled.onPut = () => {
-            this.cloudflared?.child.kill();
-            this.startCloudflared(port);
+        this.storageSettings.settings.cloudflareEnabled.onPut = (oldValue) => {
+            const enabled = this.storageSettings.values.cloudflareEnabled;
+            if (oldValue === enabled)
+                return;
+            if (enabled)
+                this.startCloudflared(port);
+            else
+                this.cloudflared?.child.kill();
         };
 
         const agent = new http.Agent({ maxSockets: Number.MAX_VALUE, keepAlive: true });
@@ -1046,17 +1049,53 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         });
     }
 
-    async startCloudflared(quickTunnelPort: number) {
-        while (true) {
+    private trackCloudflared(child: ChildProcess) {
+        // Keep the child reachable even while waiting for its tunnel URL.
+        const exited = new Promise<void>(resolve => {
+            child.once('exit', () => resolve());
+            child.on('error', error => {
+                this.console.error('cloudflared process error', error);
+                if (!child.pid)
+                    resolve();
+            });
+        });
+        this.cloudflared = { child, exited };
+        if (!this.storageSettings.values.cloudflareEnabled)
+            child.kill();
+        return exited;
+    }
+
+    private async stopCloudflared() {
+        if (!this.cloudflared)
+            return;
+        const { child, exited } = this.cloudflared;
+        if (!child.killed && child.exitCode === null && child.signalCode === null)
+            child.kill();
+        await exited;
+        this.cloudflared = undefined;
+    }
+
+    private async startCloudflared(quickTunnelPort: number) {
+        // A retiring child still belongs to this loop. A rapid re-enable will
+        // be picked up on the next iteration after the child has exited.
+        if (this.cloudflaredRunning)
+            return;
+
+        this.cloudflaredRunning = true;
+        do {
             try {
                 if (!this.storageSettings.values.cloudflareEnabled) {
                     this.console.log('cloudflared is disabled.');
-                    return;
+                    continue;
                 }
 
                 this.console.log('starting cloudflared');
-                this.cloudflared = await backOff(async () => {
+                await backOff(async () => {
+                    if (!this.storageSettings.values.cloudflareEnabled)
+                        return;
                     const { cloudflareD, bin } = await installCloudflared();
+                    if (!this.storageSettings.values.cloudflareEnabled)
+                        return;
                     execFile(bin, ['-v'], (error, stdout, stderr) => {
                         if (error)
                             this.console.error('cloudflared version check failed', error);
@@ -1071,10 +1110,8 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                         this.console.log(`cloudflare url mapped ${this.cloudflareTunnel} to ${tunnelUrl}`);
 
                         const ret = await runLocallyManagedTunnel(this.storageSettings.values.cloudflaredTunnelCredentials, tunnelUrl, cloudflareD, bin);
-                        return {
-                            child: ret,
-                            url: Promise.resolve(url),
-                        }
+                        this.trackCloudflared(ret);
+                        return;
                     }
 
                     // npm cloudflared package kinda sucks.
@@ -1091,6 +1128,9 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                         tunnelUrl = `http://127.0.0.1:${quickTunnelPort}`;
                         cloudflareTunnel = cloudflared.Tunnel.quick(tunnelUrl);
                     }
+
+                    const exited = this.trackCloudflared(cloudflareTunnel.process);
+                    cloudflareTunnel.on('error', e => this.console.error('cloudflared tunnel error', e));
 
                     // if error messages are detected after 10 minutes from tunnel attempt start,
                     // kill the tunnel.
@@ -1146,9 +1186,12 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                         processData(d);
                     });
 
-                    cloudflareTunnel.process.on('exit', () => deferred.resolve(undefined));
+                    exited.then(() => deferred.resolve(undefined));
                     try {
-                        this.cloudflareTunnel = await Promise.any([deferred.promise, urlDeferred.promise]);
+                        const url = await Promise.any([deferred.promise, urlDeferred.promise]);
+                        if (!this.storageSettings.values.cloudflareEnabled || cloudflareTunnel.process.killed)
+                            return;
+                        this.cloudflareTunnel = url;
                         this.updateExternalAddresses();
                         if (!this.cloudflareTunnel)
                             throw new Error('cloudflared exited, the provided cloudflare tunnel token may be invalid.')
@@ -1158,21 +1201,24 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                         throw e;
                     }
                     this.console.log(`cloudflare url mapped ${this.cloudflareTunnel} to ${tunnelUrl}`);
-                    return {
-                        url: deferred.promise,
-                        child: cloudflareTunnel.process,
-                    };
                 }, {
                     startingDelay: 60000,
                     timeMultiple: 1.2,
                     numOfAttempts: 1000,
                     maxDelay: 300000,
+                    retry: async () => {
+                        // A failed attempt can still own a live process (e.g. an invalid tunnel config).
+                        await this.stopCloudflared();
+                        return this.storageSettings.values.cloudflareEnabled;
+                    },
                 });
 
-                // Start health check after cloudflared is successfully started
-                this.startHealthCheck();
+                if (!this.cloudflared)
+                    continue;
+                if (this.storageSettings.values.cloudflareEnabled && !this.cloudflared.child.killed)
+                    this.startHealthCheck(this.cloudflared.child);
 
-                await once(this.cloudflared.child, 'exit').catch(() => { });
+                await this.cloudflared.exited;
                 // the successfully started cloudflared process may exit at some point, loop and allow it to restart.
                 this.console.error('cloudflared exited');
             }
@@ -1183,14 +1229,15 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
             finally {
                 clearInterval(this.healthCheckInterval);
                 this.healthCheckInterval = undefined;
-                this.cloudflared = undefined;
+                await this.stopCloudflared();
                 this.cloudflareTunnel = undefined;
                 this.updateExternalAddresses();
             }
-        }
+        } while (this.storageSettings.values.cloudflareEnabled);
+        this.cloudflaredRunning = false;
     }
 
-    async startHealthCheck() {
+    private startHealthCheck(child: ChildProcess) {
         // Clear any existing health check interval
         if (this.healthCheckInterval) {
             clearInterval(this.healthCheckInterval);
@@ -1229,10 +1276,10 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                 failureCount++;
                 this.console.error(`Cloudflared health check failed (${failureCount}/${maxFailuresBeforeRestart}):`, error);
 
-                if (failureCount >= maxFailuresBeforeRestart) {
+                if (failureCount >= maxFailuresBeforeRestart && this.cloudflared?.child === child) {
                     this.console.warn('3 consecutive health check failures detected. Restarting cloudflared process.');
                     this.log.a(alertTitle);
-                    this.cloudflared?.child?.kill();
+                    child.kill();
 
                     failureCount = 0;
                 }
