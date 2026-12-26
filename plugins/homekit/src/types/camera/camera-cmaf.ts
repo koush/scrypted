@@ -2,9 +2,9 @@ import { FFmpegFragmentedMP4Session, parseFragmentedMP4, startFFMPegFragmentedMP
 import { safeKillFFmpeg } from '@scrypted/common/src/media-helpers';
 import sdk, { AudioSensor, FFmpegInput, MotionSensor, ScryptedDevice, ScryptedMimeTypes, VideoCamera } from '@scrypted/sdk';
 import net from 'net';
-import path from 'path';
 import { Duplex } from 'stream';
 import type { CMAFClipRequest, CMAFRecordingDelegate, CMAFSegment } from '../../hap';
+import { getSilentAudioInputArguments } from './silent-audio';
 
 const { mediaManager } = sdk;
 
@@ -231,8 +231,7 @@ export function createCMAFRecordingDelegate(
                     inputArguments.push('-c:a', 'libopus');
                 inputArguments.push(...ffmpegInput.inputArguments);
                 if (noAudio) {
-                    const silence = path.resolve(process.env.SCRYPTED_PLUGIN_VOLUME, 'zip/unzipped/fs/silence.mp4');
-                    inputArguments.push('-re', '-stream_loop', '-1', '-i', silence);
+                    inputArguments.push(...await getSilentAudioInputArguments(await mediaManager.getFFmpegPath(), process.env.SCRYPTED_PLUGIN_VOLUME, ffmpegInput.mediaStreamOptions?.prebuffer));
                 }
 
                 const audioArgs = (!noAudio && !isAac)
