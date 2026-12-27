@@ -38,10 +38,24 @@
       "@scrypted/common": "file:../../common",
       "@scrypted/sdk": "file:../../sdk",
       "axios": "^1.3.5",
-      "rxjs": "^7.8.0"
+      "rxjs": "^7.8.1"
+   },
+   "peerDependencies": {
+      "@eneris/push-receiver": "^4.4.0",
+      "@homebridge/camera-utils": "^2.2.6",
+      "colors": "1.4.0",
+      "debug": "^4.3.4",
+      "got": "^11.8.5",
+      "json-bigint": "^1.0.0",
+      "sdp": "^3.2.0",
+      "stun": "^2.1.0",
+      "systeminformation": "^5.18.10",
+      "undici": "^7.8.0",
+      "uuid": "^9.0.0",
+      "werift": "0.18.5",
+      "ws": "^8.13.0"
    },
    "optionalDependencies": {
-      "got": "11.8.6",
       "socket.io-client": "^2.5.0"
    },
    "version": "0.0.148",

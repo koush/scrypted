@@ -11,4 +11,4 @@ export { StreamingSession } from '@koush/ring-client-api/packages/ring-client-ap
 export { generateUuid } from '@koush/ring-client-api/packages/ring-client-api/util';
 export { RingDeviceType, RingDeviceData, RingDeviceCategory, VideoSearchResult } from '@koush/ring-client-api/packages/ring-client-api/ring-types';
 export { RingDevice } from '@koush/ring-client-api/packages/ring-client-api/ring-device';
-export * as rxjs from '@koush/ring-client-api/node_modules/rxjs';
+export * as rxjs from 'rxjs';
