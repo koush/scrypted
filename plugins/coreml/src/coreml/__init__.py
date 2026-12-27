@@ -101,7 +101,7 @@ class CoreMLPlugin(
         self.inputdesc = self.modelspec.description.input[0]
         self.inputheight = self.inputdesc.type.imageType.height
         self.inputwidth = self.inputdesc.type.imageType.width
-        self.input_name = self.model.get_spec().description.input[0].name
+        self.input_name = self.inputdesc.name
 
         self.labels = parse_labels(self.modelspec.description.metadata.userDefined)
         self.loop = asyncio.get_event_loop()
@@ -216,10 +216,11 @@ class CoreMLPlugin(
         return (self.inputwidth, self.inputheight)
 
     async def detect_batch(self, inputs: List[Any]) -> List[Any]:
-        out_dicts = await asyncio.get_event_loop().run_in_executor(
-            predictExecutor, lambda: self.model.predict(inputs)
-        )
-        return out_dicts
+        loop = asyncio.get_event_loop()
+        if len(inputs) == 1:
+            # Use the single-image Core ML API but keep queue_batch's list contract.
+            return [await loop.run_in_executor(predictExecutor, self.model.predict, inputs[0])]
+        return await loop.run_in_executor(predictExecutor, self.model.predict, inputs)
 
     async def detect_once(self, input: Image.Image, settings: Any, src_size, cvss):
         out_dict = await self.queue_batch({self.input_name: input})
