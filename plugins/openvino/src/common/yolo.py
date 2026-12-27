@@ -57,18 +57,20 @@ def parse_yolo_nas(predictions):
 
 def parse_yolov9(results, threshold = defaultThreshold, scale = None, confidence_scale  = None, threshold_scale = None):
     objs: list[Prediction] = []
-    if not threshold_scale:
-        keep = np.argwhere(results[4:] > threshold)
-    else:
-        keep = np.argwhere(threshold_scale(results[4:]) > threshold)
-    for indices in keep:
-        class_id = indices[0]
-        index = indices[1]
+    scores = results[4:]
+    if threshold_scale:
+        scores = threshold_scale(scores)
+    # Scan one contiguous index space, preserving class-major detection order.
+    keep = np.flatnonzero(scores > threshold)
+    if not keep.size:
+        return objs
+    classes, columns = np.divmod(keep, results.shape[1])
+    for class_id, index in zip(classes, columns):
         confidence = results[class_id + 4, index]
-        x = results[0][index]
-        y = results[1][index]
-        w = results[2][index]
-        h = results[3][index]
+        x = results[0, index]
+        y = results[1, index]
+        w = results[2, index]
+        h = results[3, index]
         if scale:
             x = scale(x)
             y = scale(y)

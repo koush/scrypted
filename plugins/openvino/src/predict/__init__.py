@@ -221,7 +221,7 @@ class PredictPlugin(DetectPlugin, scrypted_sdk.ClusterForkInterface, scrypted_sd
                     clip_paths = detection["clipPaths"]
                     # Convert each polygon (list of [x, y] tuples) to source size
                     transformed = [[
-                        (convert_to_src_size((pt[0], pt[1]))[0], convert_to_src_size((pt[0], pt[1]))[1])
+                        convert_to_src_size((pt[0], pt[1]))
                         for pt in polygon
                     ] for polygon in clip_paths]
                     detection["clipPaths"] = transformed

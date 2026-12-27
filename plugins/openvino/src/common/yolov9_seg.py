@@ -69,7 +69,7 @@ def _upsample_bilinear(masks, target_shape):
 
     try:
         upsampled = cv2.resize(
-            masks_transposed.astype(np.float32),
+            np.ascontiguousarray(masks_transposed, dtype=np.float32),
             (target_shape[1], target_shape[0]),  # cv2 uses (width, height)
             interpolation=cv2.INTER_LINEAR
         )
@@ -160,8 +160,9 @@ def masks2segments_numpy(masks):
     """
     segments = []
     for mask in masks:
-        # Convert to uint8 for cv2
-        mask_uint8 = (mask * 255).astype(np.uint8)
+        # findContours only distinguishes zero from nonzero. Avoid an int64
+        # intermediate for each binary mask, including strided channel views.
+        mask_uint8 = np.ascontiguousarray(mask, dtype=np.uint8)
 
         # Find contours
         contours, _ = cv2.findContours(
@@ -216,21 +217,15 @@ def box_iou(box1, box2):
     area1 = (box1[:, 2] - box1[:, 0]) * (box1[:, 3] - box1[:, 1])
     area2 = (box2[:, 2] - box2[:, 0]) * (box2[:, 3] - box2[:, 1])
 
+    # NMS compares a single box against all remaining candidates.
+    # Vectorize across candidates, keeping only one row of temporary arrays.
     iou = np.zeros((len(box1), len(box2)), dtype=np.float32)
-
-    for i in range(len(box1)):
-        for j in range(len(box2)):
-            inter_x1 = np.maximum(box1[i, 0], box2[j, 0])
-            inter_y1 = np.maximum(box1[i, 1], box2[j, 1])
-            inter_x2 = np.minimum(box1[i, 2], box2[j, 2])
-            inter_y2 = np.minimum(box1[i, 3], box2[j, 3])
-
-            inter_w = np.maximum(0, inter_x2 - inter_x1)
-            inter_h = np.maximum(0, inter_y2 - inter_y1)
-            inter_area = inter_w * inter_h
-
-            union = area1[i] + area2[j] - inter_area
-            iou[i, j] = inter_area / union if union > 0 else 0
+    for i, (x1, y1, x2, y2) in enumerate(box1):
+        w = np.minimum(x2, box2[:, 2]) - np.maximum(x1, box2[:, 0])
+        h = np.minimum(y2, box2[:, 3]) - np.maximum(y1, box2[:, 1])
+        inter = np.maximum(0, w) * np.maximum(0, h)
+        union = area1[i] + area2 - inter
+        np.divide(inter, union, out=iou[i], where=union > 0)
 
     return iou
 

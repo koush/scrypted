@@ -73,7 +73,7 @@ class Segmentation(PredictPlugin):
                 clip_paths = []
                 for contour in mask_contours:
                     if len(contour) > 0 and contour.shape[1] == 2:
-                        single_path = [(float(contour[j, 0]), float(contour[j, 1])) for j in range(len(contour))]
+                        single_path = list(map(tuple, contour.tolist()))
                         clip_paths.append(single_path)
 
                 prediction = Prediction(

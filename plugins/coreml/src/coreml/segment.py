@@ -22,12 +22,13 @@ class CoreMLSegmentation(Segmentation):
         model_path = self.plugin.downloadHuggingFaceModelLocalFallback(name)
         modelFile = os.path.join(model_path, f"{name}.mlpackage")
         model = ct.models.MLModel(modelFile)
+        # get_spec() deep-copies the entire protobuf. The input name is fixed.
+        self.input_name = model.get_spec().description.input[0].name
         return model
 
     async def detect_once(self, input, settings, src_size, cvss):
         def predict():
-            input_name = self.model.get_spec().description.input[0].name
-            out_dict = self.model.predict({input_name: input})
+            out_dict = self.model.predict({self.input_name: input})
 
             outputs = list(out_dict.values())
             pred = outputs[0]
