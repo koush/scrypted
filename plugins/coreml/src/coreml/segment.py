@@ -30,9 +30,11 @@ class CoreMLSegmentation(Segmentation):
         def predict():
             out_dict = self.model.predict({self.input_name: input})
 
-            outputs = list(out_dict.values())
-            pred = outputs[0]
-            proto = outputs[1]
+            # coremltools builds the output dict by iterating an unordered NSSet.
+            # The prediction tensor is 3D (batch, channels, anchors) and the
+            # prototype masks are 4D (batch, 32, h, w).
+            pred = next(v for v in out_dict.values() if v.ndim == 3)
+            proto = next(v for v in out_dict.values() if v.ndim == 4)
             pred = yolov9_seg.non_max_suppression(pred, nm=32)
 
             return self.process_segmentation_output(pred, proto)
