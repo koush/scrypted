@@ -138,6 +138,10 @@ class PredictPlugin(DetectPlugin, scrypted_sdk.ClusterForkInterface, scrypted_sd
                         break
                     read += len(data)
                     f.write(data)
+            # read() does not raise if the connection is closed early
+            expected = response.headers.get("Content-Length")
+            if expected is not None and read != int(expected):
+                raise Exception(f"incomplete download: {read} of {expected} bytes")
             os.rename(tmp, fullpath)
             print("Downloaded", fullpath, read, "bytes")
             return fullpath
