@@ -6,12 +6,14 @@ import { Duplex } from "stream";
 
 const highWaterMark = 1024 * 1024;
 const bufferOverflow = 100 * 1024 * 1024;
+const flushIntervalMs = 250;
 
 // non standard extension that dumps the rtp payload to a file.
 export class FileRtspServer extends RtspServer {
     writeStream: fs.WriteStream;
     segmentBytesWritten = 0;
     writeConsole: Console;
+    flushTimeout: NodeJS.Timeout;
 
     constructor(client: Duplex, sdp?: string, checkRequest?: (method: string, url: string, headers: Headers, rawMessage: string[]) => Promise<boolean>) {
         super(client, sdp, undefined, checkRequest);
@@ -25,7 +27,14 @@ export class FileRtspServer extends RtspServer {
         this.availableOptions.push('WRITE', "WRITESIZE");
     }
 
+    flushWrites() {
+        clearTimeout(this.flushTimeout);
+        this.flushTimeout = undefined;
+        this.writeStream?.uncork();
+    }
+
     cleanup() {
+        this.flushWrites();
         const ws = this.writeStream;
         if (!ws)
             return;
@@ -91,6 +100,8 @@ export class FileRtspServer extends RtspServer {
     }
 
     writesize(url: string, requestHeaders: Headers) {
+        // the reported size should not run ahead of the file.
+        this.flushWrites();
         this.respond(200, 'OK', requestHeaders, {
             'x-scrypted-rtsp-file-size': this.segmentBytesWritten.toString(),
         });
@@ -106,6 +117,11 @@ export class FileRtspServer extends RtspServer {
             this.cleanup();
             this.client?.destroy();
             return;
+        }
+        // cork the stream so packets are coalesced into a single file write per interval.
+        if (!this.flushTimeout) {
+            this.writeStream.cork();
+            this.flushTimeout = setTimeout(() => this.flushWrites(), flushIntervalMs);
         }
         this.writeStream.write(header);
         return this.writeStream.write(rtp);
