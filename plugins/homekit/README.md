@@ -20,7 +20,8 @@ If recordings dont work, it's generally because of a few reasons, **follow the s
   * Cloud cameras:
     * Motion delivery issue from the cloud service.
 
-2) After a motion trigger, the home hub will start recording. Verify that HomeKit is requesting recording by looking in the Camera's Console: you will see logs such as `[HomeKit]: Camera recording session starting`. If you do not see this, there are a few possible causes and solutions:
+2) After motion, check the camera console. For HKSV3, `HSV3 HDS recording request accepted` means the request reached the recording delegate. `motion recording started` means the media session started. If the hub requests an upload, check `HSV3 CMAF upload result:` for errors.
+  * If live view and motion work after an HKSV3 upgrade but no request reaches the delegate, check recording settings and hub connectivity first. As a last resort, try **Reset Pairing** on one standalone camera and pair it again. Save important clips and note automations before removing it from Home. Removal can erase history and break automations.
   * The Home Hubs are bugged out and have stopped responding to motion. Reboot all Home Hubs when this happens. **iPads and HomePods, which are wireless, are not reliable Home Hubs.** If you have an iPad as a Home Hub, remove it from acting as a Home Hub from within the iOS Home app. Unfortunately this is not possible to do with HomePods.
   * Your iCloud account is in a bad state. Log out of iCloud on your iPhone, and log back in. Then disable and reenable HomeKit Secure Video on your cameras again.
   * Your Scrypted server is on a different subnet from your home hub(s). This may work for live streaming, but home hubs will not initiate recording if they are on a different subnet. Ensure your Scrypted server is on the same subnet as the home hubs. 
