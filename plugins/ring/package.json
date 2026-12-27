@@ -61,7 +61,7 @@
    "overrides": {
       "http_ece": "1.2.1"
    },
-   "version": "0.0.148",
+   "version": "0.0.149",
    "devDependencies": {
       "@types/node": "^26.6.6"
    }

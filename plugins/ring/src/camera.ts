@@ -518,7 +518,7 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
                 disableTrickle: true,
             };
 
-            await connectRTCSignalingClients(this.console, session, {
+            const browserOfferSetup: Partial<RTCAVSignalingSetup> = {
                 type: 'offer',
                 audio: {
                     direction: 'sendrecv',
@@ -527,7 +527,10 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
                     direction: 'recvonly',
                 },
                 getUserMediaSafariHack: true,
-            }, {
+                capabilities: options.capabilities,
+            };
+
+            await connectRTCSignalingClients(this.console, session, browserOfferSetup, {
                 __proxy_props: {
                     options,
                 },
@@ -559,6 +562,27 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
 
             sessionControl = new RingBrowserRTCSessionControl(this, simple);
         } else {
+            // Scrypted's source signaling session advertises no client capabilities, so default
+            // to Ring's preferred codecs. Prefer H265 first so Ring does not transcode native
+            // H265 cameras to H264 in the cloud, while keeping H264 as a fallback for H264-only
+            // cameras. Opus is preferred for audio, with PCMU/PCMA fallbacks.
+            const capabilities: RTCAVSignalingSetup['capabilities'] = {
+                video: {
+                    codecs: [
+                        { mimeType: 'video/H265', clockRate: 90000 },
+                        { mimeType: 'video/H264', clockRate: 90000 },
+                    ],
+                    headerExtensions: [],
+                },
+                audio: {
+                    codecs: [
+                        { mimeType: 'audio/opus', clockRate: 48000, channels: 2 },
+                        { mimeType: 'audio/PCMU', clockRate: 8000, channels: 1 },
+                        { mimeType: 'audio/PCMA', clockRate: 8000, channels: 1 },
+                    ],
+                    headerExtensions: [],
+                },
+            };
             const onIceCandidate = new rxjs.ReplaySubject<RTCIceCandidateInit>();
             const onConnectionState = new rxjs.Subject<RTCPeerConnectionState>();
 
@@ -588,12 +612,14 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
                     direction: 'recvonly',
                 },
                 configuration,
+                capabilities,
             };
             const answerSetup: RTCAVSignalingSetup = {
                 type: 'answer',
                 audio: undefined,
                 video: undefined,
                 configuration,
+                capabilities,
             };
 
             const basicPc: BasicPeerConnection = {

@@ -7,7 +7,7 @@ import sdk, { FFmpegInput, Intercom, MediaObject, MediaStreamUrl, ResponseMediaS
 import { FullIntraRequest } from "../vendor/werift/packages/rtp/src/rtcp/psfb/fullIntraRequest";
 import { logConnectionState, waitClosed, waitConnected, waitIceConnected } from "./peerconnection-util";
 import { startRtpForwarderProcess } from "./rtp-forwarders";
-import { getFFmpegRtpAudioOutputArguments, requiredAudioCodecs, requiredVideoCodec } from "./webrtc-required-codecs";
+import { getFFmpegRtpAudioOutputArguments, optionalVideoCodec, requiredAudioCodecs, requiredVideoCodec } from "./webrtc-required-codecs";
 import { BundlePolicy, RTCIceCandidate, RTCPeerConnection, RtcpPayloadSpecificFeedback, RTCRtpTransceiver, RtpPacket } from "./werift";
 import { createRawResponse, getWeriftIceServers, isPeerConnectionAlive, logIsLocalIceTransport } from "./werift-util";
 
@@ -26,6 +26,35 @@ function ignoreDeferred(...d: Deferred<any>[]) {
 
 function ignorePromise(...p: Promise<any>[]) {
     p.forEach(p => p.catch(() => { }));
+}
+
+function getCodecs(capabilities?: RTCAVSignalingSetup['capabilities']) {
+    const videoCodecs: (typeof requiredVideoCodec)[] = [];
+    for (const codec of capabilities?.video?.codecs || []) {
+        const mimeType = codec.mimeType?.toLowerCase();
+        if (mimeType === 'video/h265') {
+            if (!videoCodecs.includes(optionalVideoCodec))
+                videoCodecs.push(optionalVideoCodec);
+        }
+        else if (mimeType === 'video/h264') {
+            if (!videoCodecs.includes(requiredVideoCodec))
+                videoCodecs.push(requiredVideoCodec);
+        }
+    }
+    if (videoCodecs.includes(optionalVideoCodec) && !videoCodecs.includes(requiredVideoCodec))
+        videoCodecs.push(requiredVideoCodec);
+    if (!videoCodecs.length)
+        videoCodecs.push(requiredVideoCodec);
+    const audioCodecs: (typeof requiredAudioCodecs)[number][] = [];
+    for (const codec of capabilities?.audio?.codecs || []) {
+        const mimeType = codec.mimeType?.toLowerCase();
+        const matched = requiredAudioCodecs.find(audio => audio.mimeType.toLowerCase() === mimeType);
+        if (matched && !audioCodecs.includes(matched))
+            audioCodecs.push(matched);
+    }
+    if (!audioCodecs.length)
+        audioCodecs.push(...requiredAudioCodecs);
+    return { videoCodecs, audioCodecs };
 }
 
 export async function createRTCPeerConnectionSource(options: {
@@ -65,15 +94,12 @@ export async function createRTCPeerConnectionSource(options: {
         const ensurePeerConnection = (setup: RTCAVSignalingSetup) => {
             if (peerConnection.finished)
                 return;
+            const { videoCodecs, audioCodecs } = getCodecs(setup.capabilities);
             const ret = new RTCPeerConnection({
                 bundlePolicy: setup.configuration?.bundlePolicy as BundlePolicy,
                 codecs: {
-                    audio: [
-                        ...requiredAudioCodecs,
-                    ],
-                    video: [
-                        requiredVideoCodec,
-                    ],
+                    audio: audioCodecs,
+                    video: videoCodecs,
                 },
                 iceServers: getWeriftIceServers(setup.configuration),
                 // WebRTC senders pad out bandwidth estimation probes as
@@ -387,7 +413,6 @@ export function getRTCMediaStreamOptions(id: string, name: string): ResponseMedi
         tool: 'scrypted',
         container: 'rtsp',
         video: {
-            codec: 'h264',
         },
         audio: {
         },
