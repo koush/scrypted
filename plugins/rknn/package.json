@@ -38,6 +38,7 @@
       },
       "type": "API",
       "interfaces": [
+         "Settings",
          "ObjectDetection",
          "ObjectDetectionPreview",
          "DeviceProvider"
