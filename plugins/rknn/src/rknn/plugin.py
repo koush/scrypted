@@ -21,6 +21,7 @@ from scrypted_sdk import DeviceProvider, ScryptedDeviceType, ScryptedInterface, 
 # for Rockchip-optimized models, the postprocessing is slightly different from the original models
 from .optimized.yolo import post_process, IMG_SIZE, CLASSES
 
+from .face_recognition import FACE_RECOGNITION_NATIVE_ID, RKNNFaceRecognition, face_recognition_cpus
 from .text_recognition import TEXT_RECOGNITION_NATIVE_ID, TextRecognition
 
 
@@ -88,11 +89,12 @@ class RKNNPlugin(PredictPlugin, Settings, DeviceProvider):
     labels: dict
     rknn_runtimes: dict
     executor: concurrent.futures.ThreadPoolExecutor
+    face_recognition: RKNNFaceRecognition = None
     text_recognition: TextRecognition = None
     cpu: str
 
-    def __init__(self, nativeId=None):
-        super().__init__(nativeId)
+    def __init__(self, nativeId=None, forked=False):
+        super().__init__(nativeId=nativeId, forked=forked)
         self.cpu = ensure_compatibility_and_get_cpu()
         self.rknn_runtimes = {}
 
@@ -148,7 +150,8 @@ class RKNNPlugin(PredictPlugin, Settings, DeviceProvider):
 
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix=type(self).__name__, initializer=executor_initializer)
 
-        asyncio.create_task(self.discoverRecognitionModels())
+        if not self.forked:
+            asyncio.create_task(self.discoverRecognitionModels())
 
     def get_available_models(self) -> List[str]:
         return ['Default'] + scrypted_models.get(self.cpu, []) + [fallback_model]
@@ -206,15 +209,28 @@ class RKNNPlugin(PredictPlugin, Settings, DeviceProvider):
                 ],
             }
         ]
+        if self.cpu in face_recognition_cpus:
+            devices.append({
+                "nativeId": FACE_RECOGNITION_NATIVE_ID,
+                "name": "Rockchip NPU Face Recognition",
+                "type": ScryptedDeviceType.Builtin.value,
+                "interfaces": [
+                    ScryptedInterface.ClusterForkInterface.value,
+                    ScryptedInterface.ObjectDetection.value,
+                ],
+            })
         await scrypted_sdk.deviceManager.onDevicesChanged({
             "devices": devices,
         })
 
-    async def getDevice(self, nativeId: str) -> TextRecognition:
+    async def getDevice(self, nativeId: str) -> Any:
         try:
             if nativeId == TEXT_RECOGNITION_NATIVE_ID:
                 self.text_recognition = self.text_recognition or TextRecognition(self, nativeId, self.cpu)
                 return self.text_recognition
+            if nativeId == FACE_RECOGNITION_NATIVE_ID:
+                self.face_recognition = self.face_recognition or RKNNFaceRecognition(self, nativeId)
+                return self.face_recognition
         except:
             traceback.print_exc()
             raise
