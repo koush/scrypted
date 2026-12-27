@@ -2663,6 +2663,13 @@ export interface RTCAVSignalingSetup {
     label: string;
     dict?: RTCDataChannelInit;
   };
+  /**
+   * Codec capabilities/preferences to use when constructing an offer, in preferred order.
+   */
+  capabilities?: {
+    video?: RTCRtpCapabilities;
+    audio?: RTCRtpCapabilities;
+  };
   type: 'offer' | 'answer';
 }
 
