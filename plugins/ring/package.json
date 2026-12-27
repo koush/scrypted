@@ -45,7 +45,6 @@
       "@homebridge/camera-utils": "^2.2.6",
       "colors": "1.4.0",
       "debug": "^4.3.4",
-      "got": "^11.8.5",
       "json-bigint": "^1.0.0",
       "sdp": "^3.2.0",
       "stun": "^2.1.0",
@@ -56,7 +55,11 @@
       "ws": "^8.13.0"
    },
    "optionalDependencies": {
+      "got": "11.8.6",
       "socket.io-client": "^2.5.0"
+   },
+   "overrides": {
+      "http_ece": "1.2.1"
    },
    "version": "0.0.148",
    "devDependencies": {
