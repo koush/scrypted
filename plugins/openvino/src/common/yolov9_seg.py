@@ -69,7 +69,7 @@ def _upsample_bilinear(masks, target_shape):
 
     try:
         upsampled = cv2.resize(
-            masks_transposed.astype(np.float32),
+            np.ascontiguousarray(masks_transposed, dtype=np.float32),
             (target_shape[1], target_shape[0]),  # cv2 uses (width, height)
             interpolation=cv2.INTER_LINEAR
         )
@@ -160,8 +160,9 @@ def masks2segments_numpy(masks):
     """
     segments = []
     for mask in masks:
-        # Convert to uint8 for cv2
-        mask_uint8 = (mask * 255).astype(np.uint8)
+        # findContours only distinguishes zero from nonzero. Avoid an int64
+        # intermediate for each binary mask, including strided channel views.
+        mask_uint8 = np.ascontiguousarray(mask, dtype=np.uint8)
 
         # Find contours
         contours, _ = cv2.findContours(
