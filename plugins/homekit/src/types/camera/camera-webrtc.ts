@@ -146,7 +146,7 @@ class HomeKitSignalingSession implements RTCSignalingSession {
 }
 
 export function createHomeKitWebRTCDelegate(camera: RTCSignalingChannel, console: Console,
-    tier: Parameters<typeof addHomeKitVideoMetadata>[1]) {
+    getTier: () => Parameters<typeof addHomeKitVideoMetadata>[1]) {
     type ReceiveKeyUpdate = Parameters<NonNullable<RTCSessionControl['updateSFrameReceiveKeys']>>[0];
     const sessions = new Map<string, {
         signaling: HomeKitSignalingSession;
@@ -231,7 +231,7 @@ export function createHomeKitWebRTCDelegate(camera: RTCSignalingChannel, console
             })();
             let sdpOffer: string;
             try {
-                sdpOffer = addHomeKitVideoMetadata(filterHomeKitOfferCodecs(await signaling.offer.promise), tier);
+                sdpOffer = addHomeKitVideoMetadata(filterHomeKitOfferCodecs(await signaling.offer.promise), getTier());
             }
             catch (error) {
                 await end(id);
