@@ -33,7 +33,7 @@ clip_embedding_cpus = ['rk3588']
 
 lib_download = 'https://github.com/airockchip/rknn-toolkit2/raw/v2.0.0-beta0/rknpu2/runtime/Linux/librknn_api/aarch64/librknnrt.so'
 model_download_tmpl = 'https://github.com/bjia56/scrypted-rknn/raw/main/models/{}_{}_optimized.rknn'
-scrypted_model_download_tmpl = 'https://github.com/bjia56/scrypted-rknn/raw/main/models/{}_{}.rknn'
+scrypted_model_download_tmpl = 'https://huggingface.co/scrypted/plugin-models/resolve/main/rknn/{0}/{0}_{1}.rknn'
 lib_path = '/usr/lib/librknnrt.so'
 
 # available for every supported CPU, used when there is no usable Scrypted model
