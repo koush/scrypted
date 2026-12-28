@@ -8,7 +8,7 @@ import { setServiceName } from '../service-names';
 import { createMultiTierRtpDelegate } from './camera/camera-multitier-rtp';
 import { handleFragmentsRequests, iframeIntervalSeconds } from './camera/camera-recording';
 import { createCMAFRecordingDelegate } from './camera/camera-cmaf';
-import { createSecureVideoController, secureVideoCmafEnabled } from './camera/camera-secure-video';
+import { createSecureVideoController, getSecureVideoTiers, secureVideoCmafEnabled } from './camera/camera-secure-video';
 import { createCameraStreamingDelegate } from './camera/camera-streaming';
 import { FORCE_OPUS } from './camera/camera-utils';
 import { createHomeKitWebRTCDelegate } from './camera/camera-webrtc';
@@ -205,7 +205,9 @@ addSupportedType({
             ? createSecureVideoController(accessory, delegate.handleSnapshotRequest, console, recordingDelegate,
                 createCMAFRecordingDelegate(device, console),
                 tiers => createMultiTierRtpDelegate(device, tiers, console, storage),
-                tiers => createHomeKitWebRTCDelegate(systemManager.getDeviceById<RTCSignalingChannel>(device.id), console, tiers[0]),
+                // the resolution may not be known until the first snapshot, so check it for every session.
+                () => createHomeKitWebRTCDelegate(systemManager.getDeviceById<RTCSignalingChannel>(device.id), console,
+                    () => getSecureVideoTiers(device.resolution).tiers[0]),
                 device.resolution, twoWayAudio)
             : new CameraController({
                 cameraStreamCount: 8,

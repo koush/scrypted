@@ -6,13 +6,7 @@ import type { CMAFRecordingDelegate } from '../../hap';
 // Toggle and redeploy HomeKit to advertise the experimental CMAF services.
 export const secureVideoCmafEnabled = true;
 
-export function createSecureVideoController(accessory: Accessory,
-    snapshot: CameraStreamingDelegate['handleSnapshotRequest'], console: Console,
-    recordingDelegate: CameraRecordingDelegate,
-    cmafDelegate: CMAFRecordingDelegate,
-    createRtpDelegate: (tiers: SecureVideoVideoTier[]) => ReturnType<typeof createMultiTierRtpDelegate>,
-    createWebRTCDelegate?: (tiers: SecureVideoVideoTier[]) => ReturnType<typeof createHomeKitWebRTCDelegate>,
-    resolution?: number[], twoWayAudio = false) {
+export function getSecureVideoTiers(resolution?: number[]) {
     const encoding = (width: number, height: number, targetAverageBitrate: number, peakBitrate: number) =>
         ({ width, height, frameRate: 30, targetAverageBitrate, peakBitrate });
     const families = [
@@ -66,6 +60,17 @@ export function createSecureVideoController(accessory: Accessory,
         { ...medium, identifier: 2, quality: CameraVideoQuality.MEDIUM },
         { ...bestFit(family.low), identifier: 3, quality: CameraVideoQuality.LOW },
     ];
+    return { width, height, tiers };
+}
+
+export function createSecureVideoController(accessory: Accessory,
+    snapshot: CameraStreamingDelegate['handleSnapshotRequest'], console: Console,
+    recordingDelegate: CameraRecordingDelegate,
+    cmafDelegate: CMAFRecordingDelegate,
+    createRtpDelegate: (tiers: SecureVideoVideoTier[]) => ReturnType<typeof createMultiTierRtpDelegate>,
+    createWebRTCDelegate?: () => ReturnType<typeof createHomeKitWebRTCDelegate>,
+    resolution?: number[], twoWayAudio = false) {
+    const { width, height, tiers } = getSecureVideoTiers(resolution);
 
     const notImplemented = (operation: string): never => {
         const message = `HomeKit Secure Video 3 ${operation} is not implemented yet.`;
@@ -77,7 +82,7 @@ export function createSecureVideoController(accessory: Accessory,
     motionService.setCharacteristic(Characteristic.MotionDetected, false);
 
     const rtpDelegate = createRtpDelegate(tiers);
-    const webrtcDelegate = createWebRTCDelegate?.(tiers);
+    const webrtcDelegate = createWebRTCDelegate?.();
     const accessoryInfo = accessory.getService(Service.AccessoryInformation);
     const userAgentField = (characteristic: Parameters<Service['getCharacteristic']>[0]) => {
         const value = accessoryInfo?.getCharacteristic(characteristic).value;

@@ -4,6 +4,7 @@ import { addVideoFilterArguments } from '@scrypted/common/src/ffmpeg-helpers';
 import { createBindZero } from '@scrypted/common/src/listen-cluster';
 import { getSpsPps } from '@scrypted/common/src/sdp-utils';
 import { FFmpegInput, MediaStreamDestination, ScryptedDevice, VideoCamera } from '@scrypted/sdk';
+import { createOpusFrameFilter } from '../../../../webrtc/src/opus-transcoder';
 import { RtpTrack, RtpTracks, startRtpForwarderProcess } from '../../../../webrtc/src/rtp-forwarders';
 import { AudioStreamingCodecType, SRTPCryptoSuites } from '../../hap';
 import { getDebugMode } from './camera-debug-mode-storage';
@@ -189,8 +190,11 @@ export async function startCameraStreamFfmpeg(device: ScryptedDevice & VideoCame
                 audioSender.sendRtcp();
             };
 
+            const sendAudio = createOpusFrameFilter(console, audioArgs, audiomtu, session.killPromise,
+                rtp => audioSender.sendRtp(rtp));
+
             onRtp = function (rtp) {
-                audioSender.sendRtp(RtpPacket.deSerialize(rtp));
+                sendAudio(RtpPacket.deSerialize(rtp));
             };
         }
         else {

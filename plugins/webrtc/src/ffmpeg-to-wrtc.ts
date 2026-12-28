@@ -6,6 +6,7 @@ import sdk, { FFmpegInput, FFmpegTranscodeStream, Intercom, MediaObject, MediaSt
 import { H264Repacketizer } from "../../homekit/src/types/camera/h264-packetizer";
 import { OpusRepacketizer } from "../../homekit/src/types/camera/opus-repacketizer";
 import { H265Repacketizer } from "./h265-packetizer";
+import { createOpusFrameFilter } from "./opus-transcoder";
 import { logConnectionState, waitClosed, waitConnected, waitIceConnected } from "./peerconnection-util";
 import { RtpCodecCopy, RtpTrack, RtpTracks, startRtpForwarderProcess } from "./rtp-forwarders";
 import { ScryptedSessionControl } from "./session-control";
@@ -287,6 +288,27 @@ export async function createTrackForwarder(options: {
     let opusRepacketizer: OpusRepacketizer;
     const audioSFrame = audioTransceiver && getSFramePacketizer(audioTransceiver.sender, sframe, 8);
     let lastPacketTs: number = 0;
+    const sendAudio = (rtp: RtpPacket) => {
+        const now = Date.now();
+        rtp.header.marker = now - lastPacketTs > 1000; // set the marker if it's been more than 1s since the last packet
+        rtp.header.payloadType = audioTransceiver.sender.codec.payloadType;
+        // pcm audio can be concatenated.
+        // hikvision seems to send 40ms duration packets, so 25 packets per second.
+        if (audioSFrame) {
+            for (const packet of audioSFrame.packetize(rtp, rtp.payload))
+                audioTransceiver.sender.sendRtp(packet);
+        }
+        else {
+            audioTransceiver.sender.sendRtp(rtp.serialize());
+        }
+        lastPacketTs = now;
+    };
+    const killed = new Deferred<void>();
+    const sendHomeKitOpus = sframe?.profile === 'homekit' && audioCodecName === 'opus'
+        && createOpusFrameFilter(console, [
+            ...getFFmpegRtpAudioOutputArguments(undefined, audioTransceiver.sender.codec, true),
+            '-ac', '1',
+        ], 1200, killed.promise, sendAudio);
     const audioRtpTrack: RtpTrack = {
         negotiate: async msection => {
             if (!audioCodecCopy)
@@ -319,19 +341,10 @@ export async function createTrackForwarder(options: {
                 if (codecMap[audioTransceiver.sender.codec.mimeType] !== codec)
                     findAndSetCodec(audioTransceiver, codecReverseMap[codec]);
                 const rtp = RtpPacket.deSerialize(buffer);
-                const now = Date.now();
-                rtp.header.marker = now - lastPacketTs > 1000; // set the marker if it's been more than 1s since the last packet
-                rtp.header.payloadType = audioTransceiver.sender.codec.payloadType;
-                // pcm audio can be concatenated.
-                // hikvision seems to send 40ms duration packets, so 25 packets per second.
-                if (audioSFrame) {
-                    for (const packet of audioSFrame.packetize(rtp, rtp.payload))
-                        audioTransceiver.sender.sendRtp(packet);
-                }
-                else {
-                    audioTransceiver.sender.sendRtp(rtp.serialize());
-                }
-                lastPacketTs = now;
+                if (sendHomeKitOpus && audioTransceiver.sender.codec.mimeType?.toLowerCase() === 'audio/opus')
+                    sendHomeKitOpus(rtp);
+                else
+                    sendAudio(rtp);
             }
         },
         encoderArguments: [
@@ -455,7 +468,9 @@ export async function createTrackForwarder(options: {
         }
     }
 
-    return startRtpForwarderProcess(console, ffmpegInput, tracks);
+    const forwarder = await startRtpForwarderProcess(console, ffmpegInput, tracks);
+    forwarder.killPromise.catch(() => { }).finally(() => killed.resolve(undefined));
+    return forwarder;
 }
 
 // https://en.wikipedia.org/wiki/Advanced_Video_Coding#Profiles

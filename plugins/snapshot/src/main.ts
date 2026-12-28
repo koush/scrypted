@@ -317,6 +317,26 @@ class SnapshotMixin extends SettingsMixinDeviceBase<Camera> implements Camera, R
         throw new Error('Snapshot Unavailable (Snapshot URL empty)');
     }
 
+    // other plugins (e.g. homekit) use the resolution, so update it for every snapshot,
+    // including those that are not resized.
+    async updateResolution(picture: Buffer) {
+        if (!loadSharp())
+            return;
+        try {
+            const vips = await loadVipsImage(picture, this.id);
+            let { width, height } = vips;
+            vips.close();
+            const aspectRatio = this.storageSettings.values.snapshotAspectRatio;
+            if (aspectRatio)
+                ({ width, height } = calculateConstrainedDimensions(width, height, aspectRatio));
+            if (this.resolution?.[0] !== width || this.resolution?.[1] !== height)
+                this.resolution = [width, height];
+        }
+        catch (e) {
+            this.debugConsole?.warn('Unable to determine snapshot resolution', e);
+        }
+    }
+
     async takePictureRaw(options?: RequestPictureOptions): Promise<Buffer> {
         const eventSnapshot = options?.reason === 'event';
         const periodicSnapshot = options?.reason === 'periodic';
@@ -337,6 +357,7 @@ class SnapshotMixin extends SettingsMixinDeviceBase<Camera> implements Camera, R
             const snapshotTimer = Date.now();
             let picture = await this.takePictureInternal(undefined, eventSnapshot);
             picture = await this.cropAndScale(picture);
+            await this.updateResolution(picture);
             this.clearCachedPictures();
             const pictureTime = Date.now();
             this.currentPicture = picture;
@@ -437,8 +458,6 @@ class SnapshotMixin extends SettingsMixinDeviceBase<Camera> implements Camera, R
                         resolutionWidth = constrained.width;
                         resolutionHeight = constrained.height;
                     }
-                    if (this.resolution?.[0] !== resolutionWidth || this.resolution?.[1] !== resolutionHeight)
-                        this.resolution = [resolutionWidth, resolutionHeight];
 
                     let resizeOptions = options?.picture;
                     if (aspectRatio) {
