@@ -13,6 +13,7 @@ import { Socket } from 'net';
 import { RtpForwarderProcess, RtpTracks, startRtpForwarderProcess } from '../../../../webrtc/src/rtp-forwarders';
 import { AudioStreamingSamplerate, CameraController, MultiTierPrepareStreamRequest, MultiTierRTPStreamingDelegate, RTPSRTPParameters, SecureVideoVideoTier } from '../../hap';
 import { createCameraStreamSender } from './camera-streaming-srtp-sender';
+import { createOpusFrameFilter } from './opus-transcoder';
 
 const videoPayloadType = 99;
 const audioPayloadType = 110;
@@ -400,17 +401,22 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
                             { audioPacketTime: 20, audioSampleRate: AudioStreamingSamplerate.KHZ_16, framesPerPacket: 1, rtpClockRate: 48000 }, true);
                         session.audioSenders.set(audioSSRC, audioSender);
                     }
+                    const encoderArguments = ['-c:a', 'libopus', '-application', 'lowdelay', '-frame_duration', '20', '-ar', '16000', '-b:a', '24k', '-ac', '1'];
+                    const sendAudio = createOpusFrameFilter(console, encoderArguments, 400, session.ended.promise, rtp => {
+                        if (!active())
+                            return;
+                        try { audioSender.sendRtp(rtp); }
+                        catch (error) {
+                            console.error('HSV3 Opus packetization failed', error);
+                            stop(session);
+                        }
+                    });
                     tracks.audio = {
                         codecCopy: 'opus', payloadType: audioPayloadType, packetSize: 400,
-                        encoderArguments: ['-c:a', 'libopus', '-application', 'lowdelay', '-frame_duration', '20', '-ar', '16000', '-b:a', '24k', '-ac', '1'],
+                        encoderArguments,
                         onRtp: buffer => {
-                            if (!active())
-                                return;
-                            try { audioSender.sendRtp(RtpPacket.deSerialize(buffer)); }
-                            catch (error) {
-                                console.error('HSV3 Opus packetization failed', error);
-                                stop(session);
-                            }
+                            if (active())
+                                sendAudio(RtpPacket.deSerialize(buffer));
                         },
                     };
                 }

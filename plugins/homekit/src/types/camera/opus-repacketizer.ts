@@ -61,6 +61,19 @@ import type { RtpPacket } from "@koush/werift-src/packages/rtp/src/rtp/rtp";
 // signaled length of the padding MUST be no larger than N, the total
 // size of the packet.
 
+// duration in ms of the frames in an Opus packet, from the config in the header above.
+export function getOpusFrameDuration(payload: Buffer) {
+    const config = payload[0] >> 3;
+    // SILK
+    if (config < 12)
+        return [10, 20, 40, 60][config % 4];
+    // Hybrid
+    if (config < 16)
+        return [10, 20][config % 2];
+    // CELT
+    return [2.5, 5, 10, 20][config % 4];
+}
+
 export class OpusRepacketizer {
     depacketized: Buffer[] = [];
     extraPackets = 0;
