@@ -231,7 +231,7 @@ export function createCMAFRecordingDelegate(
                     inputArguments.push('-c:a', 'libopus');
                 inputArguments.push(...ffmpegInput.inputArguments);
                 if (noAudio) {
-                    inputArguments.push(...await getSilentAudioInputArguments(await mediaManager.getFFmpegPath(), process.env.SCRYPTED_PLUGIN_VOLUME, ffmpegInput.mediaStreamOptions?.prebuffer));
+                    inputArguments.push(...getSilentAudioInputArguments(ffmpegInput.mediaStreamOptions?.prebuffer));
                 }
 
                 const audioArgs = (!noAudio && !isAac)

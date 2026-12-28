@@ -188,7 +188,7 @@ export async function* handleFragmentsRequests(streamId: number, device: Scrypte
 
         if (noAudio) {
             console.log(device.name, 'adding dummy audio track');
-            inputArguments.push(...await getSilentAudioInputArguments(await mediaManager.getFFmpegPath(), process.env.SCRYPTED_PLUGIN_VOLUME, ffmpegInput.mediaStreamOptions?.prebuffer));
+            inputArguments.push(...getSilentAudioInputArguments(ffmpegInput.mediaStreamOptions?.prebuffer));
         }
 
         let audioArgs: string[];
