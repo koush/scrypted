@@ -151,18 +151,19 @@ class NCNNPlugin(
                 },
             )
 
-            if NCNNTextRecognition:
-                await scrypted_sdk.deviceManager.onDeviceDiscovered(
-                    {
-                        "nativeId": "textrecognition",
-                        "type": scrypted_sdk.ScryptedDeviceType.Builtin.value,
-                        "interfaces": [
-                            scrypted_sdk.ScryptedInterface.ClusterForkInterface.value,
-                            scrypted_sdk.ScryptedInterface.ObjectDetection.value,
-                        ],
-                        "name": "NCNN Text Recognition",
-                    },
-                )
+            # text recognition currently returns corrupt results, do not publish it.
+            # if NCNNTextRecognition:
+            #     await scrypted_sdk.deviceManager.onDeviceDiscovered(
+            #         {
+            #             "nativeId": "textrecognition",
+            #             "type": scrypted_sdk.ScryptedDeviceType.Builtin.value,
+            #             "interfaces": [
+            #                 scrypted_sdk.ScryptedInterface.ClusterForkInterface.value,
+            #                 scrypted_sdk.ScryptedInterface.ObjectDetection.value,
+            #             ],
+            #             "name": "NCNN Text Recognition",
+            #         },
+            #     )
 
             if NCNNSegmentation:
                 await scrypted_sdk.deviceManager.onDeviceDiscovered(
@@ -176,6 +177,12 @@ class NCNNPlugin(
                         "name": "NCNN Segmentation",
                     },
                 )
+        except:
+            pass
+
+        # remove the text recognition device published by previous versions.
+        try:
+            await scrypted_sdk.deviceManager.onDeviceRemoved("textrecognition")
         except:
             pass
 
