@@ -209,7 +209,11 @@ export async function createTrackForwarder(options: {
     let audioCodecCopy = maximumCompatibilityMode ? undefined : audioCodecName;
 
     const videoTranscodeArguments: string[] = [];
+    // A HomeKit package lens may have just one stream, larger than the
+    // dimensions advertised in its WebRTC offer. Keep the negotiated HEVC codec.
+    const homeKitScreen = hasH265Support && sframe?.profile === 'homekit' && clientOptions?.screen;
     const transcode = transcodeBaseline
+        || !!homeKitScreen
         || willNeedTranscode;
 
     // let videoCodecCopy: RtpCodecCopy = transcode ? undefined : 'h264';
@@ -237,10 +241,17 @@ export async function createTrackForwarder(options: {
             '-r', '15',
         );
 
-        const scaleFilter = `scale='min(${transcodeWidth},iw)':-2`;
+        const scaleFilter = homeKitScreen
+            ? `scale=${Math.trunc(homeKitScreen.width)}:${Math.trunc(homeKitScreen.height)}:flags=fast_bilinear,setsar=1,fps=15`
+            : `scale='min(${transcodeWidth},iw)':-2`;
         addVideoFilterArguments(videoTranscodeArguments, scaleFilter);
 
-        if (transcodeBaseline) {
+        if (homeKitScreen) {
+            findAndSetCodec(videoTransceiver, 'video/H265');
+            videoTranscodeArguments.push('-c:v', 'libx265', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', '-tune', 'zerolatency',
+                '-g', '15', '-x265-params', 'pools=2:frame-threads=1:log-level=error');
+        }
+        else if (transcodeBaseline) {
             // baseline profile must use libx264, not sure other encoders properly support it.
             videoTranscodeArguments.push(
 

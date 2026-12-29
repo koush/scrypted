@@ -13,6 +13,7 @@ import { Socket } from 'net';
 import { RtpForwarderProcess, RtpTracks, startRtpForwarderProcess } from '../../../../webrtc/src/rtp-forwarders';
 import { AudioStreamingSamplerate, CameraController, MultiTierPrepareStreamRequest, MultiTierRTPStreamingDelegate, RTPSRTPParameters, SecureVideoVideoTier } from '../../hap';
 import { createCameraStreamSender } from './camera-streaming-srtp-sender';
+import { packageVideoEncoder } from './camera-package';
 
 const videoPayloadType = 99;
 const audioPayloadType = 110;
@@ -45,6 +46,7 @@ interface Session {
     ended: Deferred<void>;
     timeout?: NodeJS.Timeout;
     forwarder?: RtpForwarderProcess;
+    videoTier?: number;
     feedback?: MediaStreamFeedback;
     videoClock?: { start: number; base: number; sourceTimestamp: number; ticks: number };
     videoSenders: Map<number, ReturnType<typeof createCameraStreamSender>>;
@@ -54,9 +56,12 @@ interface Session {
     talkback?: { server: RtspServer, track: string };
 }
 
-export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera & Intercom, tiers: SecureVideoVideoTier[], console: Console, storage?: Storage) {
+// A doorbell and its package lens can share a single physical speaker.
+const intercomOwners = new Map<string, Session>();
+
+export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera & Intercom, tiers: SecureVideoVideoTier[], console: Console, storage?: Storage, doorbell?: ScryptedDevice & Intercom) {
     const sessions = new Map<string, Session>();
-    let intercomOwner: Session;
+    const intercom = doorbell?.interfaces.includes(ScryptedInterface.Intercom) ? doorbell : device;
 
     function stop(session: Session) {
         if (session.ended.finished)
@@ -77,9 +82,9 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
     }
 
     async function startTalkback(session: Session) {
-        if (intercomOwner && intercomOwner !== session)
+        if (intercomOwners.has(intercom.id))
             return;
-        intercomOwner = session;
+        intercomOwners.set(intercom.id, session);
         session.startingTalkback = true;
         let listener: Awaited<ReturnType<typeof listenZeroSingleClient>>;
         let client: Socket;
@@ -89,7 +94,7 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
         const cleanup = () => { ended.resolve(undefined); };
         const stopIntercom = async () => {
             try {
-                await device.stopIntercom();
+                await intercom.stopIntercom();
             }
             catch (error) {
                 console.error('HSV3 intercom stop failed', error);
@@ -100,14 +105,14 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
             // Keep ownership until a pending start has settled and been stopped.
             // Otherwise a late start can outlive cleanup, or its stop can affect
             // a newer session's intercom.
-            if (intercomOwner === session) {
+            if (intercomOwners.get(intercom.id) === session) {
                 const pendingStart = intercomStarting;
                 await stopIntercom();
                 if (pendingStart) {
                     await intercomStart;
                     await stopIntercom();
                 }
-                intercomOwner = undefined;
+                intercomOwners.delete(intercom.id);
             }
             session.startingTalkback = false;
             if (session.stopTalkback === cleanup)
@@ -142,7 +147,7 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
             ].join('\r\n'));
             const media = await sdk.mediaManager.createFFmpegMediaObject({
                 url, inputArguments: ['-rtsp_transport', 'tcp', '-i', url],
-            }, { sourceId: device.id });
+            }, { sourceId: intercom.id });
             if (session.ended.finished || ended.finished) {
                 cleanup();
                 return;
@@ -150,7 +155,7 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
             intercomStarting = true;
             intercomStart = (async () => {
                 try {
-                    await device.startIntercom(media);
+                    await intercom.startIntercom(media);
                 }
                 catch (error) {
                     console.error('HSV3 intercom start failed', error);
@@ -249,7 +254,7 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
                             if (isVideo)
                                 session.feedback?.onRtcp(rtcp);
                         }
-                        else if (!isVideo && device.interfaces.includes(ScryptedInterface.Intercom)) {
+                        else if (!isVideo && intercom.interfaces.includes(ScryptedInterface.Intercom)) {
                             const decrypted = returnAudio.decrypt(data);
                             if (RtpPacket.deSerialize(decrypted).header.payloadType !== audioPayloadType)
                                 return;
@@ -281,7 +286,7 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
             const tier = tiers.find(t => t.identifier === request.videoTier);
             if (!tier || (request.audioTier !== undefined && request.audioTier !== 1))
                 throw new Error('Unknown multi-tier stream tier');
-            if (session.forwarder) {
+            if (session.forwarder && (!doorbell || session.videoTier === request.videoTier)) {
                 refreshTimeout(session);
                 await session.feedback?.reconfigureStream({
                     video: {
@@ -293,6 +298,7 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
                 return;
             }
             const generation = ++session.generation;
+            session.videoTier = request.videoTier;
             const active = () => !session.ended.finished && session.generation === generation;
             session.forwarder?.kill();
             session.forwarder = undefined;
@@ -374,11 +380,16 @@ export function createMultiTierRtpDelegate(device: ScryptedDevice & VideoCamera 
                         },
                     },
                 };
+                const packageEncoder = doorbell && packageVideoEncoder(input.mediaStreamOptions?.video, tier);
+                if (packageEncoder) {
+                    tracks.video.codecCopy = 'transcode';
+                    tracks.video.encoderArguments = packageEncoder;
+                }
                 if (ffmpegSender) {
                     const video = tracks.video;
                     // Force the FFmpeg path even when the source is native HEVC.
                     video.codecCopy = 'transcode';
-                    if (input.mediaStreamOptions?.video?.codec === 'h265')
+                    if (!packageEncoder && input.mediaStreamOptions?.video?.codec === 'h265')
                         video.encoderArguments = ['-c:v', 'copy', '-bsf:v', 'dump_extra'];
                     const address = session.request.addressVersion === 'ipv6'
                         ? `[${session.request.targetAddress}]` : session.request.targetAddress;

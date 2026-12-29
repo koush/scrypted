@@ -146,7 +146,7 @@ class HomeKitSignalingSession implements RTCSignalingSession {
 }
 
 export function createHomeKitWebRTCDelegate(camera: RTCSignalingChannel, console: Console,
-    tier: Parameters<typeof addHomeKitVideoMetadata>[1]) {
+    tier: Parameters<typeof addHomeKitVideoMetadata>[1], constrainToTier = false) {
     type ReceiveKeyUpdate = Parameters<NonNullable<RTCSessionControl['updateSFrameReceiveKeys']>>[0];
     const sessions = new Map<string, {
         signaling: HomeKitSignalingSession;
@@ -183,6 +183,8 @@ export function createHomeKitWebRTCDelegate(camera: RTCSignalingChannel, console
             // that value and omitting the sender key failed to load remote video;
             // always enable SFrame for this HomeKit path.
             const signaling = new HomeKitSignalingSession(true);
+            if (constrainToTier)
+                signaling.options.screen = { width: tier.width, height: tier.height, devicePixelRatio: 1 };
             const id = request.sessionIdentifier;
             const session = {
                 signaling,

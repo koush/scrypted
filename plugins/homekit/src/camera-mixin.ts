@@ -1,4 +1,5 @@
 import { SettingsMixinDeviceOptions } from "@scrypted/common/src/settings-mixin";
+import type { AudioSensor, Camera, Intercom, MotionSensor } from "@scrypted/sdk";
 import sdk, { Readme, ScryptedDeviceType, ScryptedInterface, Setting, SettingValue, VideoCamera } from "@scrypted/sdk";
 import { StorageSettings, StorageSettingsDevice } from "@scrypted/sdk/storage-settings";
 import { HomekitMixin } from "./homekit-mixin";
@@ -11,6 +12,15 @@ export const defaultObjectDetectionContactSensorTimeout = 60;
 export function canCameraMixin(type: ScryptedDeviceType | string, interfaces: string[]) {
     return (type === ScryptedDeviceType.Camera || type === ScryptedDeviceType.Doorbell)
         && interfaces.includes(ScryptedInterface.VideoCamera);
+}
+
+export function getPackageCamera(doorbellId: string, id: string) {
+    if (!id || id === doorbellId)
+        return;
+    const camera = systemManager.getDeviceById<VideoCamera & Camera & MotionSensor & AudioSensor & Intercom>(id);
+    if (camera?.providerId === doorbellId && camera.type === ScryptedDeviceType.Camera
+        && camera.interfaces.includes(ScryptedInterface.VideoCamera) && camera.interfaces.includes(ScryptedInterface.Camera))
+        return camera;
 }
 
 export function createCameraStorageSettings(device: StorageSettingsDevice) {
@@ -110,8 +120,29 @@ ${this.storageSettings.values.qrCode}
         return readme;
     }
 
+    private get supportsPackageCamera() {
+        return this.type === ScryptedDeviceType.Doorbell && this.storageSettings.values.standalone
+            && this.cameraStorageSettings.values.secureVideo3;
+    }
+
     async getMixinSettings(): Promise<Setting[]> {
         const settings: Setting[] = [];
+
+        if (this.supportsPackageCamera) {
+            const cameras = Object.keys(systemManager.getSystemState()).filter(id => getPackageCamera(this.id, id));
+            const value = this.storage.getItem('packageCamera');
+            if (cameras.length || value) {
+                settings.push({
+                    title: 'Package Camera',
+                    subgroup: 'Pairing',
+                    key: 'packageCamera',
+                    type: 'device',
+                    deviceFilter: `${JSON.stringify(cameras)}.includes(id)`,
+                    description: 'Show a second camera on this doorbell in Home. Enable Rebroadcast prebuffering on the package camera for recordings. Changes reload HomeKit.',
+                    value,
+                });
+            }
+        }
 
         // settings.push({
         //     title: 'H265 Streams',
@@ -171,7 +202,16 @@ ${this.storageSettings.values.qrCode}
             return this.cameraStorageSettings.putSetting(key, value);
         }
 
-        if (key === 'debugMode') {
+        if (key === 'packageCamera') {
+            const id = value?.toString() || '';
+            if (id && (!this.supportsPackageCamera || !getPackageCamera(this.id, id)))
+                throw new Error('Choose a camera provided by this doorbell.');
+            if (id !== (this.storage.getItem(key) || '')) {
+                this.storage.setItem(key, id);
+                this.alertReload();
+            }
+        }
+        else if (key === 'debugMode') {
             this.storage.setItem(key, JSON.stringify(value));
         }
         else {
