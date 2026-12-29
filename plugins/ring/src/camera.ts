@@ -565,7 +565,8 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
             // Scrypted's source signaling session advertises no client capabilities, so default
             // to Ring's preferred codecs. Prefer H265 first so Ring does not transcode native
             // H265 cameras to H264 in the cloud, while keeping H264 as a fallback for H264-only
-            // cameras. Opus is preferred for audio, with PCMU/PCMA fallbacks.
+            // cameras. Opus is not requested, because Ring sends 60ms frames that HomeKit can not play.
+            // PCM is transcoded as needed.
             const capabilities: RTCAVSignalingSetup['capabilities'] = {
                 video: {
                     codecs: [
@@ -576,7 +577,6 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
                 },
                 audio: {
                     codecs: [
-                        { mimeType: 'audio/opus', clockRate: 48000, channels: 2 },
                         { mimeType: 'audio/PCMU', clockRate: 8000, channels: 1 },
                         { mimeType: 'audio/PCMA', clockRate: 8000, channels: 1 },
                     ],
