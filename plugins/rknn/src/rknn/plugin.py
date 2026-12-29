@@ -21,13 +21,19 @@ from scrypted_sdk import DeviceProvider, ScryptedDeviceType, ScryptedInterface, 
 # for Rockchip-optimized models, the postprocessing is slightly different from the original models
 from .optimized.yolo import post_process, IMG_SIZE, CLASSES
 
+from .face_recognition import FACE_RECOGNITION_NATIVE_ID, RKNNFaceRecognition, face_recognition_cpus
 from .text_recognition import TEXT_RECOGNITION_NATIVE_ID, TextRecognition
 
 
 rknn_verbose = False
+CLIP_EMBEDDING_NATIVE_ID = "clipembedding"
+
+# The models must be converted for each CPU. Only list CPUs with models that have been published and tested.
+clip_embedding_cpus = ['rk3588']
+
 lib_download = 'https://github.com/airockchip/rknn-toolkit2/raw/v2.0.0-beta0/rknpu2/runtime/Linux/librknn_api/aarch64/librknnrt.so'
 model_download_tmpl = 'https://github.com/bjia56/scrypted-rknn/raw/main/models/{}_{}_optimized.rknn'
-scrypted_model_download_tmpl = 'https://github.com/bjia56/scrypted-rknn/raw/main/models/{}_{}.rknn'
+scrypted_model_download_tmpl = 'https://huggingface.co/scrypted/plugin-models/resolve/main/rknn/{0}/{0}_{1}.rknn'
 lib_path = '/usr/lib/librknnrt.so'
 
 # available for every supported CPU, used when there is no usable Scrypted model
@@ -88,11 +94,13 @@ class RKNNPlugin(PredictPlugin, Settings, DeviceProvider):
     labels: dict
     rknn_runtimes: dict
     executor: concurrent.futures.ThreadPoolExecutor
+    clip_embedding: Any = None
+    face_recognition: RKNNFaceRecognition = None
     text_recognition: TextRecognition = None
     cpu: str
 
-    def __init__(self, nativeId=None):
-        super().__init__(nativeId)
+    def __init__(self, nativeId=None, forked=False):
+        super().__init__(nativeId=nativeId, forked=forked)
         self.cpu = ensure_compatibility_and_get_cpu()
         self.rknn_runtimes = {}
 
@@ -148,7 +156,8 @@ class RKNNPlugin(PredictPlugin, Settings, DeviceProvider):
 
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix=type(self).__name__, initializer=executor_initializer)
 
-        asyncio.create_task(self.discoverRecognitionModels())
+        if not self.forked:
+            asyncio.create_task(self.discoverRecognitionModels())
 
     def get_available_models(self) -> List[str]:
         return ['Default'] + scrypted_models.get(self.cpu, []) + [fallback_model]
@@ -206,15 +215,46 @@ class RKNNPlugin(PredictPlugin, Settings, DeviceProvider):
                 ],
             }
         ]
+        if self.cpu in face_recognition_cpus:
+            devices.append({
+                "nativeId": FACE_RECOGNITION_NATIVE_ID,
+                "name": "Rockchip NPU Face Recognition",
+                "type": ScryptedDeviceType.Builtin.value,
+                "interfaces": [
+                    ScryptedInterface.ClusterForkInterface.value,
+                    ScryptedInterface.ObjectDetection.value,
+                ],
+            })
+        if self.cpu in clip_embedding_cpus:
+            devices.append({
+                "nativeId": CLIP_EMBEDDING_NATIVE_ID,
+                "name": "Rockchip NPU CLIP Embedding",
+                "type": ScryptedDeviceType.Builtin.value,
+                "interfaces": [
+                    ScryptedInterface.ClusterForkInterface.value,
+                    ScryptedInterface.ObjectDetection.value,
+                    ScryptedInterface.TextEmbedding.value,
+                    ScryptedInterface.ImageEmbedding.value,
+                ],
+            })
         await scrypted_sdk.deviceManager.onDevicesChanged({
             "devices": devices,
         })
 
-    async def getDevice(self, nativeId: str) -> TextRecognition:
+    async def getDevice(self, nativeId: str) -> Any:
         try:
             if nativeId == TEXT_RECOGNITION_NATIVE_ID:
                 self.text_recognition = self.text_recognition or TextRecognition(self, nativeId, self.cpu)
                 return self.text_recognition
+            if nativeId == FACE_RECOGNITION_NATIVE_ID:
+                self.face_recognition = self.face_recognition or RKNNFaceRecognition(self, nativeId)
+                return self.face_recognition
+            if nativeId == CLIP_EMBEDDING_NATIVE_ID:
+                if not self.clip_embedding:
+                    # transformers is slow to import, so only load it when CLIP is used
+                    from .clip_embedding import RKNNClipEmbedding
+                    self.clip_embedding = RKNNClipEmbedding(self, nativeId)
+                return self.clip_embedding
         except:
             traceback.print_exc()
             raise
