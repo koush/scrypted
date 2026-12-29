@@ -6,12 +6,14 @@ import { Duplex } from "stream";
 
 const highWaterMark = 1024 * 1024;
 const bufferOverflow = 100 * 1024 * 1024;
+const maxCorkedBytes = 2 * 1024 * 1024;
 
 // non standard extension that dumps the rtp payload to a file.
 export class FileRtspServer extends RtspServer {
     writeStream: fs.WriteStream;
     segmentBytesWritten = 0;
     writeConsole: Console;
+    corkedBytes = 0;
 
     constructor(client: Duplex, sdp?: string, checkRequest?: (method: string, url: string, headers: Headers, rawMessage: string[]) => Promise<boolean>) {
         super(client, sdp, undefined, checkRequest);
@@ -25,7 +27,15 @@ export class FileRtspServer extends RtspServer {
         this.availableOptions.push('WRITE', "WRITESIZE");
     }
 
+    flushWrites() {
+        this.corkedBytes = 0;
+        if (!this.writeStream?.writableCorked)
+            return;
+        this.writeStream.uncork();
+    }
+
     cleanup() {
+        this.flushWrites();
         const ws = this.writeStream;
         if (!ws)
             return;
@@ -91,6 +101,8 @@ export class FileRtspServer extends RtspServer {
     }
 
     writesize(url: string, requestHeaders: Headers) {
+        // the reported size should not run ahead of the file.
+        this.flushWrites();
         this.respond(200, 'OK', requestHeaders, {
             'x-scrypted-rtsp-file-size': this.segmentBytesWritten.toString(),
         });
@@ -107,7 +119,20 @@ export class FileRtspServer extends RtspServer {
             this.client?.destroy();
             return;
         }
+        // cork the stream so packets are coalesced into a single file write per access unit.
+        if (!this.writeStream.writableCorked) {
+            this.writeStream.cork();
+            this.corkedBytes = 0;
+        }
+        this.corkedBytes += header.length + rtp.length;
         this.writeStream.write(header);
-        return this.writeStream.write(rtp);
+        const ret = this.writeStream.write(rtp);
+        // the RTP marker bit is set on the last packet of an access unit. flushing there
+        // keeps batches aligned to complete frames; the size cap covers streams that do
+        // not set per-frame markers (audio, RTMP, or buggy firmware).
+        const isMarker = rtp.length >= 2 && !!(rtp[1] & 0x80);
+        if (isMarker || this.corkedBytes >= maxCorkedBytes)
+            this.flushWrites();
+        return ret;
     }
 }
