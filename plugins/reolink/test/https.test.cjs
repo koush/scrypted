@@ -49,3 +49,25 @@ for (const [https, protocol] of [[undefined, 'http'], [false, 'http'], [true, 'h
         assert.equal(h.forgets[0].at(-1), protocol);
     });
 }
+
+const probe = ts.transpileModule(readFileSync(resolve(__dirname, '../src/probe.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 },
+}).outputText;
+
+for (const [name, httpPort, answers, expected] of [
+    ['prefers https when both answer', undefined, ['https://camera:443', 'http://camera:80'], 'https'],
+    ['keeps http when https is disabled', undefined, ['http://camera:80'], 'http'],
+    ['uses https when http is off or redirects', '80', ['https://camera:443'], 'https'],
+    ['honors a custom http port', '8080', ['http://camera:8080'], 'http'],
+    ['decides nothing when the camera is offline', undefined, [], undefined],
+]) {
+    test(`detectProtocol ${name}`, async () => {
+        const module = { exports: {} };
+        const httpFetch = async ({ url }) => {
+            if (!answers.some(a => url.startsWith(`${a}/`))) throw new Error('refused');
+            return { body: [{ error: { rspCode: -6 } }] };
+        };
+        new Function('require', 'module', 'exports', probe)(() => ({ httpFetch }), module, module.exports);
+        assert.equal(await module.exports.detectProtocol('camera', httpPort), expected);
+    });
+}
