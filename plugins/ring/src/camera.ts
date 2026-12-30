@@ -3,7 +3,8 @@ import { RefreshPromise } from "@scrypted/common/src/promise-utils";
 import { connectRTCSignalingClients } from '@scrypted/common/src/rtc-signaling';
 import { RtspServer } from '@scrypted/common/src/rtsp-server';
 import { addTrackControls, parseSdp, replacePorts } from '@scrypted/common/src/sdp-utils';
-import sdk, { BinarySensor, Camera, Device, DeviceProvider, FFmpegInput, MediaObject, MediaStreamUrl, MotionSensor, OnOff, PictureOptions, RequestMediaStreamOptions, RequestPictureOptions, ResponseMediaStreamOptions, RTCAVSignalingSetup, RTCSessionControl, RTCSignalingChannel, RTCSignalingOptions, RTCSignalingSendIceCandidate, RTCSignalingSession, ScryptedDeviceBase, ScryptedDeviceType, ScryptedInterface, ScryptedMimeTypes, VideoCamera, VideoClip, VideoClipOptions, VideoClips } from '@scrypted/sdk';
+import sdk, { BinarySensor, Camera, Device, DeviceProvider, FFmpegInput, MediaObject, MediaStreamUrl, MotionSensor, OnOff, PictureOptions, RequestMediaStreamOptions, RequestPictureOptions, ResponseMediaStreamOptions, RTCAVSignalingSetup, RTCSessionControl, RTCSignalingChannel, RTCSignalingOptions, RTCSignalingSendIceCandidate, RTCSignalingSession, ScryptedDeviceBase, ScryptedDeviceType, ScryptedInterface, ScryptedMimeTypes, Setting, Settings, SettingValue, VideoCamera, VideoClip, VideoClipOptions, VideoClips } from '@scrypted/sdk';
+import { StorageSettings } from '@scrypted/sdk/storage-settings';
 import child_process, { ChildProcess } from 'child_process';
 import dgram from 'dgram';
 import { RtcpReceiverInfo, RtcpRrPacket } from '../../webrtc/vendor/werift/packages/rtp/src/rtcp/rr';
@@ -14,6 +15,9 @@ import { BasicPeerConnection, CameraData, clientApi, isStunMessage, RingBaseApi,
 import { encodeSrtpOptions, getPayloadType, getSequenceNumber, isRtpMessagePayloadType } from './srtp-utils';
 
 const STREAM_TIMEOUT = 120000;
+// Many Ring cameras send 60ms Opus frames, which HomeKit can not play.
+// These models are known to send 20ms frames.
+const OPUS_20MS_MODELS = ['lpd_v2'];
 const { deviceManager, mediaManager, systemManager } = sdk;
 
 class RingWebSocketRTCSessionControl implements RTCSessionControl {
@@ -76,7 +80,8 @@ class RingCameraSiren extends ScryptedDeviceBase implements OnOff {
     }
 }
 
-export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvider, Camera, MotionSensor, BinarySensor, RTCSignalingChannel, VideoClips {
+export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvider, Camera, MotionSensor, BinarySensor, RTCSignalingChannel, Settings, VideoClips {
+    storageSettings: StorageSettings<'preventOpus'>;
     camera: RingCamera;
     buttonTimeout: NodeJS.Timeout;
     session: SipSession;
@@ -92,6 +97,14 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
     constructor(public api: RingBaseApi, nativeId: string, camera: RingCamera) {
         super(nativeId);
         this.camera = camera;
+        this.storageSettings = new StorageSettings(this, {
+            preventOpus: {
+                title: 'Prevent Opus Audio',
+                description: 'Request PCM audio from Ring instead of Opus. Many Ring cameras send Opus in 60ms frames, which HomeKit can not play. The default depends on the camera model. Changes apply the next time the stream starts.',
+                type: 'boolean',
+                defaultValue: !OPUS_20MS_MODELS.includes(camera.data.kind),
+            },
+        });
         this.motionDetected = false;
         this.binaryState = false;
         if (this.interfaces.includes(ScryptedInterface.Battery))
@@ -124,6 +137,14 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
         });
 
         this.discoverDevices();
+    }
+
+    getSettings(): Promise<Setting[]> {
+        return this.storageSettings.getSettings();
+    }
+
+    putSetting(key: string, value: SettingValue): Promise<void> {
+        return this.storageSettings.putSetting(key, value);
     }
 
     async discoverDevices() {
@@ -565,8 +586,8 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
             // Scrypted's source signaling session advertises no client capabilities, so default
             // to Ring's preferred codecs. Prefer H265 first so Ring does not transcode native
             // H265 cameras to H264 in the cloud, while keeping H264 as a fallback for H264-only
-            // cameras. Opus is not requested, because Ring sends 60ms frames that HomeKit can not play.
-            // PCM is transcoded as needed.
+            // cameras. Opus is preferred for audio unless prevented by the camera's setting, with
+            // PCMU/PCMA fallbacks.
             const capabilities: RTCAVSignalingSetup['capabilities'] = {
                 video: {
                     codecs: [
@@ -577,6 +598,7 @@ export class RingCameraDevice extends ScryptedDeviceBase implements DeviceProvid
                 },
                 audio: {
                     codecs: [
+                        ...(this.storageSettings.values.preventOpus ? [] : [{ mimeType: 'audio/opus', clockRate: 48000, channels: 2 }]),
                         { mimeType: 'audio/PCMU', clockRate: 8000, channels: 1 },
                         { mimeType: 'audio/PCMA', clockRate: 8000, channels: 1 },
                     ],

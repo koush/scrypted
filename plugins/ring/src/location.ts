@@ -191,6 +191,7 @@ export class RingLocationDevice extends ScryptedDeviceBase implements DeviceProv
                 ScryptedInterface.Camera,
                 ScryptedInterface.MotionSensor,
                 ScryptedInterface.RTCSignalingChannel,
+                ScryptedInterface.Settings,
             ];
             if (!camera.isRingEdgeEnabled) {
                 if (this.plugin.settingsStorage.values.legacyRtspStream)
