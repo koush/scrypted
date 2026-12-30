@@ -16,6 +16,6 @@ Some Reolink cameras support the ONVIF protocol. It may be worth experimenting w
 
 ## Camera Setup
 
-Ensure that the following `Server Settings` are enabled. HTTPS **must** be disabled due to Reolink not handling https redirects properly.
+Ensure that the following `Server Settings` are enabled. If HTTPS is enabled and the camera redirects HTTP to HTTPS, turn on `Use HTTPS` in the camera's `Advanced` settings. Otherwise, leave HTTPS disabled.
 
 <img width="806" alt="image" src="https://github.com/koush/scrypted/assets/73924/61d712a8-ddf9-4092-a0aa-cbec4e888766">
