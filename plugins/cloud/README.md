@@ -3,6 +3,15 @@
 1. Log into Scrypted Cloud using the login button.
 2. This Scrypted server is now available at https://home.scrypted.app.
 
+## How It Works
+
+The Forwarding Mode setting and the Cloudflare tunnel work together to provide two types of reachability:
+
+- **Direct reachability** — `UPNP`, `Router Forward`, and `Custom Domain` expose this server directly to the internet. `UPNP` reserves a port on the router automatically, `Router Forward` uses a port forwarded manually, and `Custom Domain` publishes a hostname through your own reverse proxy. The resulting address and port are registered with Scrypted Cloud.
+- **Cloud Forward reachability** — `Cloud Forward` (or `Default`, which currently behaves the same) opens no port on the router. Instead, the Cloudflare tunnel, enabled by default under the Cloudflare settings, provides a public hostname that proxies through this plugin to the Scrypted server, and Scrypted Cloud registers that hostname for remote access.
+
+The Cloudflare tunnel is controlled independently by the Cloudflare setting: disabling it does not change the Forwarding Mode, and changing the Forwarding Mode does not start or stop the tunnel.
+
 See below for additional recommendations.
 
 ## Port Forwarding
@@ -30,7 +39,7 @@ The network's router must configure an external port, the `From Port`, to the se
 
 5. **Change Port Forwarding Mode in Scrypted**
     - Go back to Scrypted and navigate to the "General" tab in the Cloud plugin.
-    - Select "Router Forward" from the "Port Forwarding Mode" dropdown menu.
+    - Select "Router Forward" from the "Forwarding Mode" dropdown menu.
 
 6. **Save Your Settings**
     - Don't forget to save your changes in both your router and in Scrypted.

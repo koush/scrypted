@@ -70,14 +70,14 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
             persistedDefaultValue: crypto.randomBytes(8).toString('hex'),
         },
         forwardingMode: {
-            title: "Connection Mode",
-            description: "The connection mode that exposes this server to the internet.",
+            title: "Forwarding Mode",
+            description: "The forwarding mode used to expose this server to the internet.",
             choices: [
                 "Default",
                 "UPNP",
                 "Router Forward",
                 "Custom Domain",
-                "Disabled",
+                "Cloud Forward",
             ],
             defaultValue: 'Default',
             onPut: (oldMode, newMode) => {
@@ -255,7 +255,8 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
     healthCheckInterval?: NodeJS.Timeout;
 
     get portForwardingDisabled() {
-        return this.storageSettings.values.forwardingMode === 'Disabled' || this.storageSettings.values.forwardingMode === 'Default';
+        const { forwardingMode } = this.storageSettings.values;
+        return forwardingMode === 'Default' || forwardingMode === 'Cloud Forward';
     }
 
     get cloudflareTunnelHost() {
@@ -327,6 +328,10 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
 
         if (this.storageSettings.values.cloudflaredTunnelCustomDomain && !this.storageSettings.values.cloudflaredTunnelCredentials)
             this.storageSettings.values.cloudflaredTunnelCustomDomain = undefined;
+
+        // Disabled was identical to Default; migrate stored values.
+        if (this.storageSettings.values.forwardingMode === 'Disabled')
+            this.storageSettings.values.forwardingMode = 'Default';
 
         this.log.clearAlerts();
 
