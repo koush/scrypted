@@ -433,7 +433,7 @@ export class PluginHost {
         this.worker.stdout.pipe(ptout);
         this.worker.stderr.pipe(pterr);
         this.consoleServer = createConsoleServer(ptout, pterr, consoleHeader);
-        logger.on('log', (entry: LogEntry) => {
+        const forwardLog = (entry: LogEntry) => {
             switch (entry.level) {
                 case 'e':
                 case 'w':
@@ -443,7 +443,10 @@ export class PluginHost {
                     ptout.write(`${entry.title}: ${entry.message}\n`);
                     break;
             }
-        });
+        };
+        // The device logger outlives the plugin host across restarts.
+        logger.on('log', forwardLog);
+        this.peer.killedSafe.finally(() => logger.off('log', forwardLog));
 
         const disconnect = () => {
             connected = false;
