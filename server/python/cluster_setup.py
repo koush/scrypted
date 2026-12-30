@@ -322,7 +322,11 @@ class ClusterSetup:
         if not peerConnectRPCObject:
             peerConnectRPCObject = await clusterPeer.getParam("connectRPCObject")
             clusterPeer.tags["connectRPCObject"] = peerConnectRPCObject
-        newValue = await peerConnectRPCObject(clusterObject, options)
+        # Older Python workers only accept one positional argument.
+        if options is None:
+            newValue = await peerConnectRPCObject(clusterObject)
+        else:
+            newValue = await peerConnectRPCObject(clusterObject, options)
         if not newValue:
             raise Exception("rpc object not found?")
         return newValue

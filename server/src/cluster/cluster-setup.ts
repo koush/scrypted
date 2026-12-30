@@ -32,6 +32,9 @@ async function peerConnectRPCObject(peer: RpcPeer, o: ClusterObject, options?: C
         peer.tags['connectRPCObject'] = peerConnectRPCObject;
     }
     const resolved = await peerConnectRPCObject;
+    // Older Python workers only accept one positional argument.
+    if (options === undefined)
+        return resolved(o);
     return resolved(o, options);
 }
 
