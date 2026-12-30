@@ -9,7 +9,9 @@ import { OnvifIntercom } from './onvif-intercom';
 import { DevInfo } from './probe';
 import { AIState, Enc, isDeviceHomeHub, isDeviceNvr, ReolinkCameraClient } from './reolink-api';
 import { ReolinkNvrDevice } from './nvr/nvr';
-import { HTTPS_API_SETTING_DESCRIPTION, ReolinkNvrClient } from './nvr/api';
+import { ReolinkNvrClient } from './nvr/api';
+
+const CAMERA_HTTPS_SETTING_DESCRIPTION = 'Use HTTPS for the camera API. Required for cameras that have HTTP turned off or that redirect HTTP to HTTPS.';
 
 class ReolinkCameraSiren extends ScryptedDeviceBase implements OnOff {
     sirenTimeout: NodeJS.Timeout;
@@ -184,6 +186,23 @@ class ReolinkCamera extends RtspSmartCamera implements Camera, DeviceProvider, R
         abilities: {
             json: true,
             hide: true
+        },
+        https: {
+            subgroup: 'Advanced',
+            title: 'Use HTTPS',
+            description: CAMERA_HTTPS_SETTING_DESCRIPTION,
+            type: 'boolean',
+            defaultValue: false,
+            onPut: async (ov, nv) => {
+                // A stored port that is only the other scheme's default would point the API at the wrong port.
+                const port = this.storage.getItem('httpPort');
+                if ((nv && port === '80') || (!nv && port === '443'))
+                    this.setHttpPortOverride('');
+                this.client = undefined;
+                this.clientWithToken = undefined;
+                // reconnect the event listener with the new scheme
+                this.listener?.then(l => l.emit('error', new Error('new settings'))).catch(() => { });
+            },
         },
         useOnvifDetections: {
             subgroup: 'Advanced',
@@ -564,19 +583,24 @@ class ReolinkCamera extends RtspSmartCamera implements Camera, DeviceProvider, R
         info.version = this.storageSettings.values.deviceInfo?.hardVer;
         info.model = this.storageSettings.values.deviceInfo?.model;
         info.manufacturer = 'Reolink';
-        info.managementUrl = `http://${ip}`;
+        info.managementUrl = `${this.storageSettings.values.https ? 'https' : 'http'}://${ip}`;
         this.info = info;
+    }
+
+    getApiAddress() {
+        const defaultPort = this.storageSettings.values.https ? 443 : 80;
+        return `${this.getIPAddress()}:${this.storage.getItem('httpPort') || defaultPort}`;
     }
 
     getClient() {
         if (!this.client)
-            this.client = new ReolinkCameraClient(this.getHttpAddress(), this.getUsername(), this.getPassword(), this.getRtspChannel(), this.console);
+            this.client = new ReolinkCameraClient(this.getApiAddress(), this.getUsername(), this.getPassword(), this.getRtspChannel(), this.console, false, this.storageSettings.values.https);
         return this.client;
     }
 
     getClientWithToken() {
         if (!this.clientWithToken)
-            this.clientWithToken = new ReolinkCameraClient(this.getHttpAddress(), this.getUsername(), this.getPassword(), this.getRtspChannel(), this.console, true);
+            this.clientWithToken = new ReolinkCameraClient(this.getApiAddress(), this.getUsername(), this.getPassword(), this.getRtspChannel(), this.console, true, this.storageSettings.values.https);
         return this.clientWithToken;
     }
 
@@ -1186,7 +1210,9 @@ class ReolinkProvider extends RtspProvider {
     }
 
     async createDevice(settings: DeviceCreatorSettings, nativeId?: string): Promise<string> {
-        const httpAddress = `${settings.ip}:${settings.httpPort || 80}`;
+        // Creator-form boolean settings arrive as strings ('true'/'false').
+        const https = settings.https?.toString() === 'true';
+        const httpAddress = `${settings.ip}:${settings.httpPort || (https ? 443 : 80)}`;
         let info: DeviceInformation = {};
 
         const isNvr = settings.isNvr?.toString() === 'true';
@@ -1205,8 +1231,8 @@ class ReolinkProvider extends RtspProvider {
         let abilities;
         const rtspChannel = parseInt(settings.rtspChannel?.toString()) || 0;
         if (!skipValidate) {
-            const api = new ReolinkCameraClient(httpAddress, username, password, rtspChannel, this.console);
-            const apiWithToken = new ReolinkCameraClient(httpAddress, username, password, rtspChannel, this.console, true);
+            const api = new ReolinkCameraClient(httpAddress, username, password, rtspChannel, this.console, false, https);
+            const apiWithToken = new ReolinkCameraClient(httpAddress, username, password, rtspChannel, this.console, true, https);
             try {
                 await api.jpegSnapshot();
             }
@@ -1245,6 +1271,7 @@ class ReolinkProvider extends RtspProvider {
         device.setIPAddress(settings.ip?.toString());
         device.putSetting('rtspChannel', settings.rtspChannel?.toString());
         device.setHttpPortOverride(settings.httpPort?.toString());
+        device.storageSettings.values.https = https;
         device.updateDeviceInfo();
 
         return nativeId;
@@ -1284,14 +1311,14 @@ class ReolinkProvider extends RtspProvider {
                 subgroup: 'Advanced',
                 key: 'httpPort',
                 title: 'HTTP Port',
-                description: 'Optional: Override the HTTP Port from the default value of 80.',
-                placeholder: '80',
+                description: 'Optional: Override the API port. Defaults to 80 for HTTP and 443 for HTTPS.',
+                placeholder: '80 / 443',
             },
             {
                 subgroup: 'Advanced',
                 key: 'https',
                 title: 'Use HTTPS',
-                description: `Only applies when "Is NVR" is enabled. ${HTTPS_API_SETTING_DESCRIPTION}`,
+                description: `${CAMERA_HTTPS_SETTING_DESCRIPTION} Also required for the Reolink Home Hub / Home Hub Pro.`,
                 type: 'boolean',
             },
             {
