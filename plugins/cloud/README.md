@@ -8,7 +8,7 @@
 The Forwarding Mode setting and the Cloudflare tunnel work together to provide two types of reachability:
 
 - **Direct reachability** — `UPNP`, `Router Forward`, and `Custom Domain` expose this server directly to the internet. `UPNP` reserves a port on the router automatically, `Router Forward` uses a port forwarded manually, and `Custom Domain` publishes a hostname through your own reverse proxy. The resulting address and port are registered with Scrypted Cloud.
-- **Cloud Forward reachability** — `Cloud Forward` (or `Default`, which currently behaves the same) opens no port on the router. Instead, the Cloudflare tunnel, enabled by default under the Cloudflare settings, provides a public hostname that proxies through this plugin to the Scrypted server, and Scrypted Cloud registers that hostname for remote access.
+- **Cloud Forward reachability** — `Cloud Forward Only` (or `Default`, which currently behaves the same) opens no port on the router. Instead, the Cloudflare tunnel, enabled by default under the Cloudflare settings, provides a public hostname that proxies through this plugin to the Scrypted server, and Scrypted Cloud registers that hostname for remote access.
 
 The Cloudflare tunnel is controlled independently by the Cloudflare setting: disabling it does not change the Forwarding Mode, and changing the Forwarding Mode does not start or stop the tunnel.
 

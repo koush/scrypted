@@ -39,6 +39,24 @@ const SCRYPTED_SERVER_PORT = 4001;
 const SCRYPTED_CLOUD_MESSAGE_PATH = '/_punch/cloudmessage';
 const registrationTimeout = 15_000;
 
+function encodeIpLabel(address: string) {
+    if (address.toLowerCase().startsWith('::ffff:')) {
+        const mapped = address.slice(7);
+        if (net.isIP(mapped) === 4)
+            address = mapped;
+    }
+    if (net.isIP(address) === 4)
+        return address.replace(/\./g, '-');
+    if (net.isIP(address) === 6)
+        return encodeIpv6Label(address);
+}
+
+function renderAddressLinks(addresses: string[]) {
+    return addresses
+        .map(address => `<div style="margin-bottom: 8px;"><a href="${address}" target="_blank">${address}</a></div>`)
+        .join('');
+}
+
 class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings, MediaConverter, HttpRequestHandler {
     cloudflareTunnel: string;
     private cloudflared?: { child: ChildProcess, exited: Promise<void>, stopRequested: boolean };
@@ -85,7 +103,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                 "UPNP",
                 "Router Forward",
                 "Custom Domain",
-                "Cloud Forward",
+                "Cloud Forward Only",
             ],
             defaultValue: 'Default',
             onPut: (oldMode, newMode) => {
@@ -93,6 +111,28 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                     this.storageSettings.values.lastPersistedUpnpPort = undefined;
                 this.scheduleRefreshPortForward();
             },
+        },
+        directAddresses: {
+            title: 'Direct Address',
+            type: 'html',
+            readonly: true,
+            onGet: async () => {
+                return {
+                    hide: !this.getDirectAddresses().length,
+                };
+            },
+            mapGet: () => renderAddressLinks(this.getDirectAddresses()),
+        },
+        directLocalAddresses: {
+            title: 'Direct Local Addresses',
+            type: 'html',
+            readonly: true,
+            onGet: async () => {
+                return {
+                    hide: !this.getLocalDirectLocalAddresses().length,
+                };
+            },
+            mapGet: () => renderAddressLinks(this.getLocalDirectLocalAddresses()),
         },
         hostname: {
             title: 'Hostname',
@@ -153,6 +193,9 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
             type: 'number',
         },
         lastPersistedIp: {
+            hide: true,
+        },
+        externalIp: {
             hide: true,
         },
         certificate: {
@@ -264,7 +307,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
 
     get portForwardingDisabled() {
         const { forwardingMode } = this.storageSettings.values;
-        return forwardingMode === 'Default' || forwardingMode === 'Cloud Forward';
+        return forwardingMode === 'Default' || forwardingMode === 'Cloud Forward Only';
     }
 
     get cloudflareTunnelHost() {
@@ -340,6 +383,9 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         // Disabled was identical to Default; migrate stored values.
         if (this.storageSettings.values.forwardingMode === 'Disabled')
             this.storageSettings.values.forwardingMode = 'Default';
+
+        if (this.storageSettings.values.forwardingMode === 'Cloud Forward')
+            this.storageSettings.values.forwardingMode = 'Cloud Forward Only';
 
         this.log.clearAlerts();
 
@@ -443,6 +489,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                     cert: certificate.certificate,
                 });
                 this.storageSettings.values.certificate = certificate;
+                this.onDeviceEvent(ScryptedInterface.Settings, undefined);
                 changed = true;
             }
 
@@ -527,17 +574,25 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
             ip = this.storageSettings.values.duckDnsHostname;
         }
         else {
-            if (!this.cloudflareTunnelHost) {
+            const needExternalIp = !this.cloudflareTunnelHost
+                || this.storageSettings.values.forwardingMode === 'UPNP'
+                || this.storageSettings.values.forwardingMode === 'Router Forward';
+            if (needExternalIp) {
                 try {
                     ip = (await httpFetch({
                         url: `https://${SCRYPTED_SERVER}/_punch/ip`,
                         responseType: 'json',
                         timeout: registrationTimeout,
                     })).body.ip;
+                    if (typeof ip === 'string' && net.isIP(ip) && this.storageSettings.values.externalIp !== ip) {
+                        this.storageSettings.values.externalIp = ip;
+                        this.onDeviceEvent(ScryptedInterface.Settings, undefined);
+                    }
                 }
                 catch (e) {
                     this.console.warn('Scrypted Cloud IP lookup failed', e.message);
-                    return;
+                    if (!this.cloudflareTunnelHost)
+                        return;
                 }
             }
 
@@ -801,6 +856,11 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
 
             this.console.log('registered', response.body);
             this.storageSettings.values.lastPersistedRegistrationId = registration_id;
+            const ipAddress = response.body?.ip_address;
+            if (typeof ipAddress === 'string' && net.isIP(ipAddress) && this.storageSettings.values.externalIp !== ipAddress) {
+                this.storageSettings.values.externalIp = ipAddress;
+                this.onDeviceEvent(ScryptedInterface.Settings, undefined);
+            }
             return response.body;
         }
         catch (e) {
@@ -863,21 +923,66 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         this.localAddresses = addresses.filter(address => net.isIP(address) !== 0);
     }
 
-    getLocalDirectLocalAddress() {
+    private getWildcardCertificateDomain() {
         const certificate = this.storageSettings.values.certificate;
         if (!certificate?.acme || !certificate.certificate)
             return;
         const info = inspectCertificate(certificate.certificate);
         if (!info?.valid || info.selfSigned)
             return;
-        const domain = this.clientDomain
+        return this.clientDomain
             || certificate.domain
-            || certificate.domains?.find((domain: string) => !domain.startsWith('*.'));
+            || certificate.domains?.find((domain: string) => !domain.startsWith('*.'))
+            || info.domains.find((domain: string) => !domain.startsWith('*.'));
+    }
+
+    getDirectAddresses() {
+        const domain = this.getWildcardCertificateDomain();
         if (!domain)
+            return [];
+        const { forwardingMode, upnpPort, externalIp, lastPersistedIp } = this.storageSettings.values;
+        if (forwardingMode !== 'UPNP' && forwardingMode !== 'Router Forward')
+            return [];
+        if (!upnpPort)
+            return [];
+        const ip = externalIp || (typeof lastPersistedIp === 'string' && net.isIP(lastPersistedIp) ? lastPersistedIp : undefined);
+        if (!ip)
+            return [];
+        const label = encodeIpLabel(ip);
+        if (!label)
+            return [];
+        return [`https://${label}.${domain}:${upnpPort}`];
+    }
+
+    getWildcardDirectAddress(directAddress?: string) {
+        const inferred = this.getDirectAddresses()[0];
+        if (inferred)
+            return inferred;
+        if (!directAddress)
             return;
+        const domain = this.getWildcardCertificateDomain();
+        if (!domain)
+            return directAddress;
+        try {
+            const url = new URL(directAddress);
+            const label = encodeIpLabel(url.hostname.replace(/^\[|\]$/g, ''));
+            if (!label)
+                return directAddress;
+            const port = url.port ? `:${url.port}` : '';
+            return `https://${label}.${domain}${port}`;
+        }
+        catch (e) {
+            return directAddress;
+        }
+    }
+
+    getLocalDirectLocalAddresses() {
+        const domain = this.getWildcardCertificateDomain();
+        if (!domain)
+            return [];
         const port = this.storageSettings.values.securePort;
         if (!port)
-            return;
+            return [];
         const addresses = new Set<string>();
         for (const localAddress of this.localAddresses.length ? this.localAddresses : getUsableNetworkAddresses()) {
             const family = net.isIP(localAddress);
@@ -894,9 +999,14 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                 continue;
             addresses.add(`https://${label}.${domain}:${port}`);
         }
-        if (!addresses.size)
+        return [...addresses];
+    }
+
+    getLocalDirectLocalAddress() {
+        const addresses = this.getLocalDirectLocalAddresses();
+        if (!addresses.length)
             return;
-        return [...addresses].join(', ');
+        return addresses.join(', ');
     }
 
     async convertMedia(data: string | Buffer | any, fromMimeType: string, toMimeType: string, options?: MediaObjectOptions): Promise<MediaObject | Buffer | any> {
@@ -1119,7 +1229,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         this.proxy.on('error', () => { });
         this.proxy.on('proxyRes', (res, req) => {
             res.headers['X-Scrypted-Cloud'] = req.headers['x-scrypted-cloud'];
-            res.headers['X-Scrypted-Direct-Address'] = req.headers['x-scrypted-direct-address'];
+            res.headers['X-Scrypted-Direct-Address'] = this.getWildcardDirectAddress(req.headers['x-scrypted-direct-address'] as string);
             res.headers['X-Scrypted-Server-Id'] = this.storageSettings.values.serverId;
             let domain = this.cloudflareTunnel;
             if (!domain && this.storageSettings.values.forwardingMode === 'Custom Domain' && this.storageSettings.values.hostname)
