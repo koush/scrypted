@@ -75,3 +75,11 @@ The following steps are only necessary if you want to associate the tunnel with 
 ::: info
 Visiting the authorization link twice as directed in the above instructions may be necessary. Cloudflare will not prompt a with a list of domains unless the browser session is already logged in.
 :::
+
+## How Scrypted DNS and HTTPS Work
+
+Scrypted gives every server its own unique address under `client.scrypted.io`. When your browser is on the same network as your server, or connecting to it directly over the internet, it can use that address to reach your server directly instead of going through Scrypted Cloud. This keeps local and direct connections fast and private.
+
+`client.scrypted.io` is on the Public Suffix List, a browser security standard that treats each server's address as its own separate website. That means cookies, logins, and other browser data for one Scrypted server stay isolated from every other Scrypted server. A browser cannot accidentally share or leak that information between different servers.
+
+HTTPS is handled by your own Scrypted server. The Cloud plugin automatically obtains and renews a trusted wildcard certificate from Let's Encrypt for your server's address, and stores the certificate and its private key on that server. Scrypted Cloud never receives the private key and does not act as the HTTPS endpoint for these direct connections. Your server manages and presents its own certificate, and your browser verifies it directly, keeping your encrypted traffic between your browser and your Scrypted server. When you use port forwarding, the same certificate also provides free, trusted HTTPS for your server's external address, so direct remote connections do not require purchasing or managing a separate certificate.

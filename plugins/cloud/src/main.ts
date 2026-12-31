@@ -51,6 +51,10 @@ function encodeIpLabel(address: string) {
         return encodeIpv6Label(address);
 }
 
+function formatHttpsUrl(host: string, port: number) {
+    return `https://${host}${Number(port) === 443 ? '' : `:${port}`}`;
+}
+
 function renderAddressLinks(addresses: string[]) {
     return addresses
         .map(address => `<div style="margin-bottom: 8px;"><a href="${address}" target="_blank">${address}</a></div>`)
@@ -951,7 +955,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         const label = encodeIpLabel(ip);
         if (!label)
             return [];
-        return [`https://${label}.${domain}:${upnpPort}`];
+        return [formatHttpsUrl(`${label}.${domain}`, upnpPort)];
     }
 
     getWildcardDirectAddress(directAddress?: string) {
@@ -997,7 +1001,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
             }
             if (!label)
                 continue;
-            addresses.add(`https://${label}.${domain}:${port}`);
+            addresses.add(formatHttpsUrl(`${label}.${domain}`, port));
         }
         return [...addresses];
     }
@@ -1275,8 +1279,22 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                     key: this.storageSettings.values.certificate.serviceKey,
                     cert: this.storageSettings.values.certificate.certificate,
                 }, handler);
-                this.secureServer.on('upgrade', wsHandler)
-                // this is the direct connection port
+                this.secureServer.on('upgrade', wsHandler);
+
+                // this.storageSettings.values.securePort is the direct connection port for the secure server
+
+                // in lxc docker, try to use 443 first if the securePort has never been set.
+                if (process.env.SCRYPTED_INSTALL_ENVIRONMENT === 'lxc-docker' && !this.storageSettings.values.securePort) {
+                    try {
+                        this.secureServer.listen(443);
+                        await once(this.secureServer, 'listening');
+                        this.storageSettings.values.securePort = (this.secureServer.address() as any).port;
+                        break;
+                    }
+                    catch (e) {
+                    }
+                }
+
                 this.secureServer.listen(this.storageSettings.values.securePort);
                 await once(this.secureServer, 'listening');
                 this.storageSettings.values.securePort = (this.secureServer.address() as any).port;
