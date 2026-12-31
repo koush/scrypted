@@ -384,8 +384,9 @@ export async function connectScryptedClient(options: ScryptedClientOptions): Pro
     else {
         const urlsToCheck = new Set<string>();
         if (options?.previousLoginResult?.token) {
+            const hasPreviousDirectLocalAddresses = !!options.previousLoginResult.directLocalAddresses?.length;
             for (const u of [
-                ...options?.previousLoginResult?.localAddresses || [],
+                ...(hasPreviousDirectLocalAddresses ? [] : options.previousLoginResult.localAddresses || []),
                 options?.previousLoginResult?.directAddress,
             ]) {
                 if (u && (isNotChromeOrIsInstalledApp || options.direct))
@@ -480,7 +481,8 @@ export async function connectScryptedClient(options: ScryptedClientOptions): Pro
 
     tryAlternateAddresses ||= scryptedCloud;
 
-    if (((tryAlternateAddresses && options.local === undefined && localAddressDefault) || options.local) && localAddresses) {
+    const hasDirectLocalAddresses = !!directLocalAddresses?.length;
+    if (!hasDirectLocalAddresses && (((tryAlternateAddresses && options.local === undefined && localAddressDefault) || options.local) && localAddresses)) {
         addresses.push(...localAddresses);
     }
 
