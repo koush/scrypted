@@ -15,6 +15,7 @@ import os from 'os';
 import path from 'path';
 import { Duplex } from 'stream';
 import tls from 'tls';
+import { readLine } from '../../../common/src/read-stream';
 import { sleep } from '../../../common/src/sleep';
 import { createSelfSignedCertificate } from '../../../server/src/cert';
 import { httpFetch } from '../../../server/src/fetch/http-fetch';
@@ -33,6 +34,7 @@ const { deviceManager, endpointManager, systemManager } = sdk;
 export const DEFAULT_SENDER_ID = '827888101440';
 const SCRYPTED_SERVER = localStorage.getItem('scrypted-server') || 'home.scrypted.app';
 const SCRYPTED_TUNNEL_SERVER = localStorage.getItem('scrypted-server') || 'tunnel.scrypted.app';
+const SCRYPTED_SERVER_PORT = 4001;
 const SCRYPTED_TUNNEL_PORT = 4002;
 
 const SCRYPTED_CLOUD_MESSAGE_PATH = '/_punch/cloudmessage';
@@ -304,6 +306,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
     upnpStatus = 'Starting';
     randomBytes = crypto.randomBytes(16).toString('base64');
     healthCheckToken = crypto.randomBytes(16).toString('hex');
+    reverseConnections = new Set<Duplex>();
     cloudflaredLoginController?: AbortController;
     healthCheckInterval?: NodeJS.Timeout;
 
@@ -1310,6 +1313,8 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         const random = Math.random().toString(36).substring(2);
         this.console.log('scrypted server requested a connection:', random);
 
+        this.ensureReverseConnections();
+
         const client = tls.connect(SCRYPTED_TUNNEL_PORT, SCRYPTED_TUNNEL_SERVER, {
             servername: net.isIP(SCRYPTED_TUNNEL_SERVER) ? undefined : SCRYPTED_TUNNEL_SERVER,
             ALPNProtocols: ['h2'],
@@ -1323,7 +1328,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         client.write(this.serverIdentifier + '\n', (err) => {
             if (err || client.destroyed)
                 return;
-            createH2ServerCarrier(client, port);
+            createH2ServerCarrier(client, port, () => this.ensureReverseConnections());
         });
     }
 
@@ -1584,6 +1589,53 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
     get serverIdentifier() {
         const serverIdentifier = `${this.storageSettings.values.registrationSecret}@${this.storageSettings.values.serverId}`;
         return serverIdentifier;
+    }
+
+    ensureReverseConnections() {
+        while (this.reverseConnections.size < 10) {
+            this.createReverseConnection();
+        }
+    }
+
+    async createReverseConnection() {
+        const client = tls.connect(SCRYPTED_SERVER_PORT, SCRYPTED_TUNNEL_SERVER, {
+            servername: net.isIP(SCRYPTED_TUNNEL_SERVER) ? undefined : SCRYPTED_TUNNEL_SERVER,
+        });
+        this.reverseConnections.add(client);
+        const random = Math.random().toString(36).substring(2);
+        let claimed = false;
+        client.on('error', e => {
+            this.console.error('scrypted server reverse connection error:', random, e);
+        });
+        client.on('close', () => {
+            this.console.log('scrypted server reverse connection ended:', random);
+            this.reverseConnections.delete(client);
+
+            if (claimed)
+                this.ensureReverseConnections();
+        });
+
+        client.write(`reverse:${this.serverIdentifier}\n`);
+
+        try {
+            const read = await readLine(client);
+        }
+        catch (e) {
+            return;
+        }
+        claimed = true;
+        let local: any;
+
+        await new Promise(resolve => process.nextTick(resolve));
+        const port = (this.server.address() as any).port;
+
+        local = net.connect({
+            port,
+            host: '127.0.0.1',
+        });
+        await new Promise(resolve => process.nextTick(resolve));
+
+        client.pipe(local).pipe(client);
     }
 
     async oauthCallback(req: http.IncomingMessage, res: http.ServerResponse) {

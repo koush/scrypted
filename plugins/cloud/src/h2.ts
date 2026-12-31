@@ -13,7 +13,7 @@ const servers = new Set<http2.Http2Server>();
 // The hub dials out and writes its identifier line, then runs the HTTP/2
 // server side of the connection so home.scrypted.app can open a tunnel stream
 // per proxied connection.
-export function createH2ServerCarrier(duplex: Duplex, localPort: number) {
+export function createH2ServerCarrier(duplex: Duplex, localPort: number, onStream?: () => void) {
     const server = http2.createServer({
         settings: {
             maxConcurrentStreams: 1000,
@@ -29,6 +29,7 @@ export function createH2ServerCarrier(duplex: Duplex, localPort: number) {
     server.on('error', () => duplex.destroy());
 
     server.on('stream', (stream) => {
+        onStream?.();
         const local = net.connect({
             port: localPort,
             host: '127.0.0.1',
