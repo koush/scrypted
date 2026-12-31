@@ -11,7 +11,7 @@ import { attachPluginRemote } from '../../../server/src/plugin/plugin-remote';
 import { RpcPeer } from '../../../server/src/rpc';
 import { createRpcDuplexSerializer, createRpcSerializer } from '../../../server/src/rpc-serializer';
 import packageJson from '../package.json';
-import { isIPAddress } from "./ip";
+import { isUrlHostIpAddress } from "./ip";
 export * as rpc from '../../../server/src/rpc';
 export * as rpc_serializer from '../../../server/src/rpc-serializer';
 
@@ -490,7 +490,7 @@ export async function connectScryptedClient(options: ScryptedClientOptions): Pro
         addresses.push(...directLocalAddresses);
     }
 
-    const directAddressDefault = directAddress && (isNotChromeOrIsInstalledApp || !isIPAddress(directAddress));
+    const directAddressDefault = directAddress && (isNotChromeOrIsInstalledApp || !isUrlHostIpAddress(directAddress));
     if (((tryAlternateAddresses && options.direct === undefined && directAddressDefault) || options.direct) && directAddress) {
         addresses.push(directAddress);
     }

@@ -12,3 +12,13 @@ export function isIPV6Address(ip: string) {
 export function isIPAddress(ip: string) {
     return isIPV4Address(ip) || isIPV6Address(ip);
 }
+
+export function isUrlHostIpAddress(url: string) {
+    try {
+        const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+        return isIPAddress(host);
+    }
+    catch (e) {
+        return false;
+    }
+}
