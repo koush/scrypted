@@ -79,6 +79,25 @@ async function writeSecureFile(file: string, data: string | Buffer) {
     await fs.promises.rename(tmp, file);
 }
 
+export function getValidWildcardCertificate(storedCertificate?: StoredCertificate) {
+    if (!storedCertificate?.acme || !storedCertificate.serviceKey || !storedCertificate.certificate)
+        return;
+    const info = inspectCertificate(storedCertificate.certificate);
+    if (!info || !info.valid || info.selfSigned || new Date(info.notAfter).getTime() - Date.now() <= RENEW_BEFORE_MS)
+        return;
+    const domain = storedCertificate.domain || info.domains.find(domain => !domain.startsWith('*.'));
+    if (!domain)
+        return;
+    return {
+        serviceKey: storedCertificate.serviceKey,
+        certificate: storedCertificate.certificate,
+        domain,
+        domains: info.domains,
+        notAfter: info.notAfter,
+        renewed: false,
+    };
+}
+
 export async function ensureWildcardCertificate(options: {
     server: string;
     token: string;
@@ -86,9 +105,9 @@ export async function ensureWildcardCertificate(options: {
     log?: (message: string) => void;
 }): Promise<AcmeCertificate> {
     const log = options.log || (() => { });
-    const dir = getAcmeDir();
-    const accountKeyFile = path.join(dir, ACCOUNT_KEY_FILE);
-    const accountMetaFile = path.join(dir, ACCOUNT_META_FILE);
+    const cached = getValidWildcardCertificate(options.storedCertificate);
+    if (cached)
+        return cached;
 
     const domainResponse = await httpFetch({
         url: `https://${options.server}/_punch/client-domain`,
@@ -118,6 +137,10 @@ export async function ensureWildcardCertificate(options: {
             };
         }
     }
+
+    const dir = getAcmeDir();
+    const accountKeyFile = path.join(dir, ACCOUNT_KEY_FILE);
+    const accountMetaFile = path.join(dir, ACCOUNT_META_FILE);
 
     let accountKey = await readFileIfExists(accountKeyFile);
     if (!accountKey) {
