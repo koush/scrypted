@@ -1,6 +1,10 @@
 ARG BASE="noble-full"
 FROM ghcr.io/koush/scrypted-common:${BASE}
 
+# npm does not reap orphaned processes when it runs as pid 1, so use a minimal init.
+RUN apt-get update && apt-get -y install tini
+ENTRYPOINT ["/usr/bin/tini", "-s", "--"]
+
 WORKDIR /
 # cache bust
 ADD "https://www.random.org/cgi-bin/randbyte?nbytes=10&format=h" skipcache
