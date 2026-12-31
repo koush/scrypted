@@ -477,7 +477,9 @@ class CastDeviceProvider extends ScryptedDeviceBase implements DeviceProvider {
     });
 
     this.browser.on('response', response => {
-      for (const additional of response.additionals) {
+      // mDNS proxies may put all records in answers, for several devices at once.
+      const records = [...response.answers, ...response.additionals];
+      for (const additional of records) {
         if (additional.name.endsWith('_googlecast._tcp.local') && additional.type === 'TXT') {
           const txt = new Map<string, string>();
           for (const d of additional.data as any) {
@@ -488,21 +490,21 @@ class CastDeviceProvider extends ScryptedDeviceBase implements DeviceProvider {
           const id = txt.get('id');
           if (!id) {
             // wtf?
-            return;
+            continue;
           }
 
           const model = txt.get('md');
           const name = txt.get('fn');;
 
-          const service = response.additionals.find(check => check.type === 'SRV' && check.name === additional.name);
+          const service = records.find(check => check.type === 'SRV' && check.name === additional.name);
           if (!service) {
             console.warn('no SRV found for', additional.name);
             continue;
           }
           const host = (service.data as any).target;
-          let arec = response.additionals.find(check => check.name === host && check.type === 'A');
+          let arec = records.find(check => check.name === host && check.type === 'A');
           if (!arec)
-            arec = response.additionals.find(check => check.name === host && check.type === 'AAAA');
+            arec = records.find(check => check.name === host && check.type === 'AAAA');
           if (!arec) {
             console.warn('no A/AAAA record found for', additional.name);
             continue;
@@ -513,7 +515,7 @@ class CastDeviceProvider extends ScryptedDeviceBase implements DeviceProvider {
           if (this.devices.has(id)) {
             const castDevice = this.devices.get(id);
             castDevice.storage.setItem('host', ip);
-            return;
+            continue;
           }
 
           this.onDiscover(id, name, model, ip, port);
