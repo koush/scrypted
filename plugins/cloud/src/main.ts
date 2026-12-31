@@ -20,6 +20,7 @@ import { readLine } from '../../../common/src/read-stream';
 import { sleep } from '../../../common/src/sleep';
 import { createSelfSignedCertificate } from '../../../server/src/cert';
 import { httpFetch } from '../../../server/src/fetch/http-fetch';
+import { ensureWildcardCertificate, inspectCertificate } from './acme';
 import { installCloudflared } from "./cloudflared-install";
 import { createLocallyManagedTunnel, runLocallyManagedTunnel } from "./cloudflared-local-managed";
 import { waitForTunnelReady } from "./cloudflared-ready";
@@ -44,6 +45,11 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
     server: http.Server;
     secureServer: https.Server;
     proxy: HttpProxy;
+    private proxyReady: Promise<void>;
+    private wildcardCertificatePromise?: Promise<void>;
+    private loggedCertificateFingerprint?: string;
+    private clientDomain?: string;
+    private localAddresses: string[] = [];
     whitelisted = new Map<string, string>();
     cloudLoginNonces = new Set<string>();
     reregisterTimer: NodeJS.Timeout;
@@ -335,7 +341,9 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
 
         this.log.clearAlerts();
 
-        const proxy = this.setupProxyServer();
+        this.proxyReady = this.setupProxyServer();
+        this.certificateLoop();
+        this.refreshLocalAddresses();
         this.updateCors();
 
         const observeRegistrations = () => {
@@ -359,7 +367,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
             this.storageSettings.values.token_info = process.env.SCRYPTED_CLOUD_TOKEN;
             this.manager.registrationId.then(r => {
                 this.sendRegistrationId(r, true);
-                proxy.then(observeRegistrations);
+                this.proxyReady.then(observeRegistrations);
             });
         }
         else {
@@ -368,7 +376,94 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                     this.sendRegistrationId(registrationId);
             });
 
-            proxy.then(observeRegistrations);
+            this.proxyReady.then(observeRegistrations);
+        }
+    }
+
+    private async certificateLoop() {
+        let backoff = 0;
+        while (true) {
+            await this.proxyReady;
+            if (!this.storageSettings.values.token_info) {
+                backoff = 0;
+                await sleep(60 * 1000);
+                continue;
+            }
+            try {
+                await this.ensureWildcardCertificate();
+                backoff = 0;
+                await sleep(6 * 60 * 60 * 1000);
+            }
+            catch (e) {
+                backoff = backoff ? Math.min(backoff * 2, 6 * 60 * 60 * 1000) : 60 * 1000;
+                await sleep(backoff);
+            }
+        }
+    }
+
+    ensureWildcardCertificate() {
+        if (this.wildcardCertificatePromise)
+            return this.wildcardCertificatePromise;
+        this.wildcardCertificatePromise = this.refreshWildcardCertificate().finally(() => {
+            this.wildcardCertificatePromise = undefined;
+        });
+        return this.wildcardCertificatePromise;
+    }
+
+    private async refreshWildcardCertificate() {
+        const token = this.storageSettings.values.token_info;
+        if (!token)
+            return;
+
+        try {
+            await this.proxyReady;
+            const current = this.storageSettings.values.certificate;
+            const result = await ensureWildcardCertificate({
+                server: SCRYPTED_SERVER,
+                token,
+                storedCertificate: current,
+                log: message => this.console.log(message),
+            });
+            this.clientDomain = result.domain;
+
+            let changed = false;
+            if (result.renewed || !current?.acme || current.domain !== result.domain || current?.serviceKey !== result.serviceKey || current?.certificate !== result.certificate) {
+                const certificate = {
+                    serviceKey: result.serviceKey,
+                    certificate: result.certificate,
+                    acme: true,
+                    domain: result.domain,
+                    domains: result.domains,
+                    notAfter: result.notAfter,
+                };
+                this.secureServer?.setSecureContext({
+                    key: certificate.serviceKey,
+                    cert: certificate.certificate,
+                });
+                this.storageSettings.values.certificate = certificate;
+                changed = true;
+            }
+
+            const info = inspectCertificate(result.certificate);
+            if (info?.fingerprint && this.loggedCertificateFingerprint !== info.fingerprint) {
+                this.loggedCertificateFingerprint = info.fingerprint;
+                this.console.log('Scrypted Cloud wildcard certificate in use', JSON.stringify({
+                    renewed: result.renewed,
+                    changed,
+                    selfSigned: info.selfSigned,
+                    valid: info.valid,
+                    domains: info.domains,
+                    notBefore: info.notBefore,
+                    notAfter: info.notAfter,
+                    issuer: info.issuer,
+                    subject: info.subject,
+                    fingerprint: info.fingerprint,
+                }));
+            }
+        }
+        catch (e) {
+            this.console.error('Scrypted Cloud wildcard certificate error', e);
+            throw e;
         }
     }
 
@@ -754,6 +849,56 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         return this.getSSLHostname() || SCRYPTED_SERVER;
     }
 
+    private getFallbackLocalAddresses() {
+        const addresses: string[] = [];
+        for (const networkInterfaces of Object.values(os.networkInterfaces())) {
+            for (const iface of networkInterfaces || []) {
+                if (iface.internal || net.isIP(iface.address) !== 4 || iface.address.startsWith('169.254.'))
+                    continue;
+                addresses.push(iface.address);
+            }
+        }
+        return addresses;
+    }
+
+    private async refreshLocalAddresses() {
+        let addresses: string[];
+        try {
+            addresses = await endpointManager.getLocalAddresses();
+        }
+        catch (e) {
+        }
+        if (!addresses?.length)
+            addresses = this.getFallbackLocalAddresses();
+        this.localAddresses = addresses.filter(address => net.isIP(address) === 4 && !address.startsWith('169.254.'));
+    }
+
+    getLocalDirectLocalAddress() {
+        const certificate = this.storageSettings.values.certificate;
+        if (!certificate?.acme || !certificate.certificate)
+            return;
+        const info = inspectCertificate(certificate.certificate);
+        if (!info?.valid || info.selfSigned)
+            return;
+        const domain = this.clientDomain
+            || certificate.domain
+            || certificate.domains?.find((domain: string) => !domain.startsWith('*.'));
+        if (!domain)
+            return;
+        const port = this.storageSettings.values.securePort;
+        if (!port)
+            return;
+        const addresses = new Set<string>();
+        for (const localAddress of this.localAddresses.length ? this.localAddresses : this.getFallbackLocalAddresses()) {
+            if (net.isIP(localAddress) !== 4 || localAddress.startsWith('169.254.'))
+                continue;
+            addresses.add(`https://${localAddress.replace(/\./g, '-')}.${domain}:${port}`);
+        }
+        if (!addresses.size)
+            return;
+        return [...addresses].join(', ');
+    }
+
     async convertMedia(data: string | Buffer | any, fromMimeType: string, toMimeType: string, options?: MediaObjectOptions): Promise<MediaObject | Buffer | any> {
         if (toMimeType.startsWith(ScryptedMimeTypes.Url) && fromMimeType.startsWith(ScryptedMimeTypes.LocalUrl)) {
             // if cloudflare is enabled and the plugin isn't set up as a custom domain, try to use the cloudflare url for
@@ -879,6 +1024,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                     }
                     this.storageSettings.values.token_info = query.token_info;
                     this.storageSettings.values.lastPersistedRegistrationId = await this.getCachedRegistrationId();
+                    this.ensureWildcardCertificate().catch(() => { });
                     res.setHeader('Location', `https://${this.getHostname()}/endpoint/@scrypted/core/public/`);
                     res.writeHead(302);
                     res.end();
@@ -935,6 +1081,8 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                 return;
             }
 
+            if (url.pathname === '/login')
+                await this.refreshLocalAddresses();
             this.proxy.web(req, res, { headers }, (err) => console.error(err));
         }
 
@@ -977,7 +1125,12 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
             if (!domain && this.storageSettings.values.forwardingMode === 'Custom Domain' && this.storageSettings.values.hostname)
                 domain = `https://${this.storageSettings.values.hostname}`;
             res.headers['X-Scrypted-Cloud-Address'] = domain;
-            res.headers['Access-Control-Expose-Headers'] = 'X-Scrypted-Cloud, X-Scrypted-Direct-Address, X-Scrypted-Cloud-Address, X-Scrypted-Server-Id';
+            if (new URL(req.url || '/', 'https://localhost').pathname === '/login') {
+                const localAddress = this.getLocalDirectLocalAddress();
+                if (localAddress)
+                    res.headers['X-Scrypted-Direct-Local-Address'] = localAddress;
+            }
+            res.headers['Access-Control-Expose-Headers'] = 'X-Scrypted-Cloud, X-Scrypted-Direct-Address, X-Scrypted-Direct-Local-Address, X-Scrypted-Cloud-Address, X-Scrypted-Server-Id';
         });
 
         let backoff = 0;
