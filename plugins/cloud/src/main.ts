@@ -20,7 +20,9 @@ import { readLine } from '../../../common/src/read-stream';
 import { sleep } from '../../../common/src/sleep';
 import { createSelfSignedCertificate } from '../../../server/src/cert';
 import { httpFetch } from '../../../server/src/fetch/http-fetch';
+import { getUsableNetworkAddresses } from '../../../server/src/ip';
 import { ensureWildcardCertificate, inspectCertificate } from './acme';
+import { encodeIpv6Label } from './ipv6';
 import { installCloudflared } from "./cloudflared-install";
 import { createLocallyManagedTunnel, runLocallyManagedTunnel } from "./cloudflared-local-managed";
 import { waitForTunnelReady } from "./cloudflared-ready";
@@ -849,18 +851,6 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         return this.getSSLHostname() || SCRYPTED_SERVER;
     }
 
-    private getFallbackLocalAddresses() {
-        const addresses: string[] = [];
-        for (const networkInterfaces of Object.values(os.networkInterfaces())) {
-            for (const iface of networkInterfaces || []) {
-                if (iface.internal || net.isIP(iface.address) !== 4 || iface.address.startsWith('169.254.'))
-                    continue;
-                addresses.push(iface.address);
-            }
-        }
-        return addresses;
-    }
-
     private async refreshLocalAddresses() {
         let addresses: string[];
         try {
@@ -869,8 +859,8 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         catch (e) {
         }
         if (!addresses?.length)
-            addresses = this.getFallbackLocalAddresses();
-        this.localAddresses = addresses.filter(address => net.isIP(address) === 4 && !address.startsWith('169.254.'));
+            addresses = getUsableNetworkAddresses();
+        this.localAddresses = addresses.filter(address => net.isIP(address) !== 0);
     }
 
     getLocalDirectLocalAddress() {
@@ -889,10 +879,20 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         if (!port)
             return;
         const addresses = new Set<string>();
-        for (const localAddress of this.localAddresses.length ? this.localAddresses : this.getFallbackLocalAddresses()) {
-            if (net.isIP(localAddress) !== 4 || localAddress.startsWith('169.254.'))
+        for (const localAddress of this.localAddresses.length ? this.localAddresses : getUsableNetworkAddresses()) {
+            const family = net.isIP(localAddress);
+            let label: string;
+            if (family === 4) {
+                label = localAddress.replace(/\./g, '-');
+            }
+            else if (family === 6) {
+                if (localAddress.toLowerCase().startsWith('fe80:') || localAddress.toLowerCase().startsWith('::ffff:'))
+                    continue;
+                label = encodeIpv6Label(localAddress);
+            }
+            if (!label)
                 continue;
-            addresses.add(`https://${localAddress.replace(/\./g, '-')}.${domain}:${port}`);
+            addresses.add(`https://${label}.${domain}:${port}`);
         }
         if (!addresses.size)
             return;
@@ -1167,7 +1167,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                 }, handler);
                 this.secureServer.on('upgrade', wsHandler)
                 // this is the direct connection port
-                this.secureServer.listen(this.storageSettings.values.securePort, '0.0.0.0');
+                this.secureServer.listen(this.storageSettings.values.securePort);
                 await once(this.secureServer, 'listening');
                 this.storageSettings.values.securePort = (this.secureServer.address() as any).port;
                 break;
