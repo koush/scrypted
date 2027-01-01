@@ -852,7 +852,7 @@ async function start(mainFilename: string, options?: {
                 return;
             }
 
-            res.send({
+            res.status(401).send({
                 error: e?.message || 'Unknown Error.',
                 hasLogin,
                 ...alternateAddresses,
