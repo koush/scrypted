@@ -41,6 +41,7 @@ export abstract class PluginHttp<T> {
     abstract getEndpointPluginData(req: Request, endpoint: string, isUpgrade: boolean, isEngineIOEndpoint: boolean): Promise<T | undefined>;
     abstract handleWebSocket(endpoint: string, httpRequest: HttpRequest, ws: WebSocket, pluginData: T): Promise<void>;
     abstract checkUpgrade(req: Request, res: Response, pluginData: T): void;
+    abstract isCookieAuthOriginAllowed(req: Request): boolean;
 
     async endpointHandler(req: Request, res: Response, isPublicEndpoint: boolean, isEngineIOEndpoint: boolean,
         handler: (req: Request, res: Response, endpointRequest: HttpRequest, pluginData: T) => void) {
@@ -89,6 +90,11 @@ export abstract class PluginHttp<T> {
         if (!isPublicEndpoint && !res.locals.username) {
             end(401, 'Not Authorized');
             console.log('rejected request', isPublicEndpoint, res.locals.username, req.originalUrl)
+            return;
+        }
+
+        if (isEngineIOEndpoint && res.locals.cookieAuth && !this.isCookieAuthOriginAllowed(req)) {
+            end(403, 'Forbidden');
             return;
         }
 

@@ -281,26 +281,20 @@ async function start(mainFilename: string, options?: {
         // only basic auth will fail with 401. it is up to the endpoints to manage
         // lack of login from cookie auth.
 
-        const checkToken = (token: string) => {
+        const resolveToken = (token: string) => {
             if (process.env.SCRYPTED_ADMIN_TOKEN && timingSafeStringEqual(process.env.SCRYPTED_ADMIN_TOKEN, token)) {
                 let username = process.env.SCRYPTED_ADMIN_USERNAME;
                 if (!username) {
                     const firstAdmin = [...scrypted.usersService.users.values()].find(u => !u.aclId);
                     username = firstAdmin?._id;
                 }
-                if (username) {
-                    res.locals.username = username;
-                    res.locals.aclId = undefined;
-                    return;
-                }
+                if (username)
+                    return { username, aclId: undefined };
             }
 
             for (const user of scrypted.usersService.users.values()) {
-                if (timingSafeStringEqual(user.token, token)) {
-                    res.locals.username = user._id;
-                    res.locals.aclId = user.aclId;
-                    break;
-                }
+                if (timingSafeStringEqual(user.token, token))
+                    return { username: user._id, aclId: user.aclId };
             }
 
             const [checkHash, ...tokenParts] = token.split('#');
@@ -310,13 +304,18 @@ async function start(mainFilename: string, options?: {
 
                 if (timingSafeStringEqual(checkHash, sha)) {
                     const userToken = checkValidUserToken(tokenPart);
-                    if (userToken) {
-                        res.locals.username = userToken.username;
-                        res.locals.aclId = userToken.aclId;
-                    }
+                    if (userToken)
+                        return { username: userToken.username, aclId: userToken.aclId };
                 }
             }
-        }
+            return undefined;
+        };
+
+        const bearerToken = req.headers.authorization?.startsWith('Bearer ')
+            ? req.headers.authorization.substring('Bearer '.length)
+            : undefined;
+        const queryToken = req.query['scryptedToken']?.toString();
+        const tokenIdentity = bearerToken !== undefined ? resolveToken(bearerToken) : queryToken ? resolveToken(queryToken) : undefined;
 
         const userToken = getSignedLoginUserToken(req);
         if (userToken) {
@@ -335,12 +334,12 @@ async function start(mainFilename: string, options?: {
 
             res.locals.username = username;
             res.locals.aclId = aclId;
+            // A valid bearer or query token is not cookie authenticated.
+            res.locals.cookieAuth = !tokenIdentity;
         }
-        else if (req.headers.authorization?.startsWith('Bearer ')) {
-            checkToken(req.headers.authorization.substring('Bearer '.length));
-        }
-        else if (req.query['scryptedToken']) {
-            checkToken(req.query.scryptedToken.toString());
+        else if (tokenIdentity) {
+            res.locals.username = tokenIdentity.username;
+            res.locals.aclId = tokenIdentity.aclId;
         }
 
         if (!res.locals.username) {

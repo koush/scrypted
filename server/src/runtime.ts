@@ -199,6 +199,56 @@ export class ScryptedRuntime extends PluginHttp<HttpPluginData> {
         }
     }
 
+    isCookieAuthOriginAllowed(req: Request): boolean {
+        const secFetchSite = req.headers['sec-fetch-site'];
+        const origin = req.headers.origin;
+
+        const allowedHosts = [
+            ...Object.values(this.corsControl.origins).flat(),
+            ...Object.values(this.addressSettings.externalAddresses).flat(),
+            ...(process.env.SCRYPTED_ACCESS_CONTROL_ALLOW_ORIGINS?.split(',') ?? []),
+        ]
+            .map(address => {
+                try {
+                    return new URL(address).host.toLowerCase();
+                }
+                catch (e) {
+                    return undefined;
+                }
+            })
+            .filter(Boolean);
+
+        const hosts = [
+            req.headers.host,
+            req.headers['x-forwarded-host'],
+            ...allowedHosts,
+        ]
+            .flatMap(h => h?.toString().split(',') ?? [])
+            .map(h => h.trim().toLowerCase())
+            .filter(Boolean);
+
+        let originHost: string | undefined;
+        if (origin) {
+            try {
+                originHost = new URL(origin).host.toLowerCase();
+            }
+            catch (e) {
+            }
+        }
+        const originAllowed = !!originHost && hosts.includes(originHost);
+
+        if (secFetchSite) {
+            if (secFetchSite === 'same-origin' || secFetchSite === 'none')
+                return true;
+            return originAllowed;
+        }
+
+        if (!origin)
+            return true;
+
+        return originAllowed;
+    }
+
     addAccessControlHeaders(req: http.IncomingMessage, res: http.ServerResponse) {
         res.setHeader('Vary', 'Origin,Referer');
         const header = this.getAccessControlAllowOrigin(req.headers);
