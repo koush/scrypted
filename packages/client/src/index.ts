@@ -219,6 +219,7 @@ export async function loginScryptedClient(options: ScryptedLoginOptions) {
         rejectUnauthorized: false,
         withCredentials: true,
         responseType: 'json',
+        checkStatusCode: false,
     });
 
     if (response.statusCode !== 200)
@@ -263,6 +264,7 @@ export async function checkScryptedClientLogin(options?: ScryptedConnectionOptio
         headers,
         rejectUnauthorized: false,
         responseType: 'json',
+        checkStatusCode: false,
     });
 
     const { body } = response;
