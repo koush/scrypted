@@ -222,9 +222,6 @@ export async function loginScryptedClient(options: ScryptedLoginOptions) {
         checkStatusCode: false,
     });
 
-    if (response.statusCode !== 200)
-        throw new Error('status ' + response.statusCode);
-
     const { body } = response;
 
     return {
