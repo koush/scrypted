@@ -223,6 +223,7 @@ export async function loginScryptedClient(options: ScryptedLoginOptions) {
     });
 
     const { body } = response;
+    const directAddresses = getHeaderAddresses(response.headers, 'x-scrypted-direct-address');
 
     return {
         error: body.error as string,
@@ -235,7 +236,7 @@ export async function loginScryptedClient(options: ScryptedLoginOptions) {
         // the cloud plugin will include this header.
         // should maybe move this into the cloud server itself.
         scryptedCloud: response.headers.get('x-scrypted-cloud') === 'true',
-        directAddress: response.headers.get('x-scrypted-direct-address'),
+        directAddresses,
         directLocalAddresses: getHeaderAddresses(response.headers, 'x-scrypted-direct-local-address'),
         cloudAddress: response.headers.get('x-scrypted-cloud-address'),
         serverId: response.headers.get('x-scrypted-server-id'),
@@ -265,6 +266,7 @@ export async function checkScryptedClientLogin(options?: ScryptedConnectionOptio
     });
 
     const { body } = response;
+    const directAddresses = getHeaderAddresses(response.headers, 'x-scrypted-direct-address');
 
     return {
         baseUrl,
@@ -282,7 +284,7 @@ export async function checkScryptedClientLogin(options?: ScryptedConnectionOptio
         // the cloud plugin will include this header.
         // should maybe move this into the cloud server itself.
         scryptedCloud: response.headers.get('x-scrypted-cloud') === 'true',
-        directAddress: response.headers.get('x-scrypted-direct-address'),
+        directAddresses,
         directLocalAddresses: getHeaderAddresses(response.headers, 'x-scrypted-direct-local-address'),
         cloudAddress: response.headers.get('x-scrypted-cloud-address'),
         serverId: response.headers.get('x-scrypted-server-id'),
@@ -297,7 +299,7 @@ export interface ScryptedClientLoginResult {
     localAddresses: string[];
     externalAddresses: string[];
     scryptedCloud: boolean;
-    directAddress: string;
+    directAddresses: string[];
     directLocalAddresses?: string[];
     cloudAddress: string;
     hostname: string;
@@ -345,7 +347,7 @@ export async function connectScryptedClient(options: ScryptedClientOptions): Pro
     let localAddresses: string[];
     let externalAddresses: string[];
     let scryptedCloud: boolean;
-    let directAddress: string;
+    let directAddresses: string[];
     let directLocalAddresses: string[];
     let cloudAddress: string;
     let hostname: string;
@@ -370,7 +372,7 @@ export async function connectScryptedClient(options: ScryptedClientOptions): Pro
         localAddresses = loginResult.addresses;
         externalAddresses = loginResult.externalAddresses;
         scryptedCloud = loginResult.scryptedCloud;
-        directAddress = loginResult.directAddress!;
+        directAddresses = loginResult.directAddresses;
         directLocalAddresses = loginResult.directLocalAddresses;
         cloudAddress = loginResult.cloudAddress!;
         authorization = loginResult.authorization;
@@ -386,7 +388,7 @@ export async function connectScryptedClient(options: ScryptedClientOptions): Pro
             const hasPreviousDirectLocalAddresses = !!options.previousLoginResult.directLocalAddresses?.length;
             for (const u of [
                 ...(hasPreviousDirectLocalAddresses ? [] : options.previousLoginResult.localAddresses || []),
-                options?.previousLoginResult?.directAddress,
+                ...(options.previousLoginResult.directAddresses || []),
             ]) {
                 if (u && (isNotChromeOrIsInstalledApp || options.direct))
                     urlsToCheck.add(u);
@@ -446,7 +448,7 @@ export async function connectScryptedClient(options: ScryptedClientOptions): Pro
         localAddresses = loginCheck.addresses;
         externalAddresses = loginCheck.externalAddresses;
         scryptedCloud = loginCheck.scryptedCloud;
-        directAddress = loginCheck.directAddress!;
+        directAddresses = loginCheck.directAddresses;
         directLocalAddresses = loginCheck.directLocalAddresses;
         cloudAddress = loginCheck.cloudAddress!;
         username = loginCheck.username;
@@ -489,9 +491,12 @@ export async function connectScryptedClient(options: ScryptedClientOptions): Pro
         addresses.push(...directLocalAddresses);
     }
 
-    const directAddressDefault = directAddress && (isNotChromeOrIsInstalledApp || !isUrlHostIpAddress(directAddress));
-    if (((tryAlternateAddresses && options.direct === undefined && directAddressDefault) || options.direct) && directAddress) {
-        addresses.push(directAddress);
+    const tryDirectAddresses = options.direct === true || (tryAlternateAddresses && options.direct === undefined);
+    if (tryDirectAddresses) {
+        for (const address of directAddresses) {
+            if (options.direct || isNotChromeOrIsInstalledApp || !isUrlHostIpAddress(address))
+                addresses.push(address);
+        }
     }
 
     if ((tryAlternateAddresses && options.direct === undefined) || options.direct) {
@@ -658,7 +663,7 @@ export async function connectScryptedClient(options: ScryptedClientOptions): Pro
         const loginResult: ScryptedClientLoginResult = {
             username,
             token,
-            directAddress,
+            directAddresses,
             directLocalAddresses,
             localAddresses,
             externalAddresses,
