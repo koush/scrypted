@@ -1,6 +1,6 @@
 {
    "name": "@scrypted/cloud",
-   "description": "Scrypted Cloud plugin which makes your hub accessible at home.scrypted.app",
+   "description": "Scrypted Cloud plugin which makes your server accessible at home.scrypted.app",
    "scripts": {
       "scrypted-setup-project": "scrypted-setup-project",
       "prescrypted-setup-project": "scrypted-package-json",
@@ -52,5 +52,5 @@
       "@types/node": "^22.10.1",
       "ts-node": "^10.9.2"
    },
-   "version": "0.2.78"
+   "version": "0.2.79"
 }

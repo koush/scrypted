@@ -1234,13 +1234,13 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
         this.proxy.on('error', () => { });
         this.proxy.on('proxyRes', (res, req) => {
             res.headers['X-Scrypted-Cloud'] = req.headers['x-scrypted-cloud'];
-            res.headers['X-Scrypted-Direct-Address'] = this.getWildcardDirectAddress(req.headers['x-scrypted-direct-address'] as string);
-            res.headers['X-Scrypted-Server-Id'] = this.storageSettings.values.serverId;
             let domain = this.cloudflareTunnel;
             if (!domain && this.storageSettings.values.forwardingMode === 'Custom Domain' && this.storageSettings.values.hostname)
                 domain = `https://${this.storageSettings.values.hostname}`;
             res.headers['X-Scrypted-Cloud-Address'] = domain;
-            if (new URL(req.url || '/', 'https://localhost').pathname === '/login') {
+            if (new URL(req.url || '/', 'https://localhost').pathname === '/login' && res.statusCode === 200) {
+                res.headers['X-Scrypted-Direct-Address'] = this.getWildcardDirectAddress(req.headers['x-scrypted-direct-address'] as string);
+                res.headers['X-Scrypted-Server-Id'] = this.storageSettings.values.serverId;
                 const localAddress = this.getLocalDirectLocalAddress();
                 if (localAddress)
                     res.headers['X-Scrypted-Direct-Local-Address'] = localAddress;
