@@ -91,7 +91,6 @@ def dump_device_properties(core):
 
 class OpenVINOPlugin(
     PredictPlugin,
-    scrypted_sdk.BufferConverter,
     scrypted_sdk.Settings,
     scrypted_sdk.DeviceProvider,
 ):

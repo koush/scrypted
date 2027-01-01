@@ -1,19 +1,18 @@
-import { BufferConverter, FFmpegInput, MediaObjectOptions, ScryptedDeviceBase, ScryptedMimeTypes, ScryptedNativeId } from '@scrypted/sdk';
+import { FFmpegInput, MediaConverter, MediaObjectOptions, ScryptedDeviceBase, ScryptedMimeTypes, ScryptedNativeId } from '@scrypted/sdk';
 import MIMEType from 'whatwg-mimetype';
 import type { SnapshotPlugin } from './main';
 import { parseImageOp, processImageOp } from './parse-dims';
 
 export const ImageConverterNativeId = 'imageconverter';
 
-export class ImageConverter extends ScryptedDeviceBase implements BufferConverter {
+export class ImageConverter extends ScryptedDeviceBase implements MediaConverter {
     constructor(public plugin: SnapshotPlugin, nativeId: ScryptedNativeId) {
         super(nativeId);
 
-        this.fromMimeType = ScryptedMimeTypes.FFmpegInput;
-        this.toMimeType = 'image/jpeg';
+        this.converters = [[ScryptedMimeTypes.FFmpegInput, 'image/jpeg', true]];
     }
 
-    async convert(data: any, fromMimeType: string, toMimeType: string, options?: MediaObjectOptions): Promise<any> {
+    async convertMedia(data: any, fromMimeType: string, toMimeType: string, options?: MediaObjectOptions): Promise<any> {
         const mime = new MIMEType(toMimeType);
 
         const op = parseImageOp(mime.parameters);

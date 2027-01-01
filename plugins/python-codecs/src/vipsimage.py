@@ -100,14 +100,13 @@ def toVipsImage(vipsImageWrapper: VipsImage, options: scrypted_sdk.ImageOptions 
 
     return VipsImage(vipsImage)
 
-class ImageReader(scrypted_sdk.ScryptedDeviceBase, scrypted_sdk.BufferConverter):
+class ImageReader(scrypted_sdk.ScryptedDeviceBase, scrypted_sdk.MediaConverter):
     def __init__(self, nativeId: str):
         super().__init__(nativeId)
 
-        self.fromMimeType = 'image/*;converter-weight=2'
-        self.toMimeType = scrypted_sdk.ScryptedMimeTypes.Image.value
+        self.converters = [['image/*;converter-weight=2', scrypted_sdk.ScryptedMimeTypes.Image.value, False]]
 
-    async def convert(self, data: Any, fromMimeType: str, toMimeType: str, options: scrypted_sdk.MediaObjectOptions = None) -> Any:
+    async def convertMedia(self, data: Any, fromMimeType: str, toMimeType: str, options: scrypted_sdk.MediaObjectOptions = None) -> Any:
         vips = Image.new_from_buffer(data, '')
         return await createImageMediaObject(VipsImage(vips))
 

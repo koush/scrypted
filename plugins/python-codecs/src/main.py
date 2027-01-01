@@ -204,7 +204,7 @@ class PythonCodecs(scrypted_sdk.ScryptedDeviceBase, scrypted_sdk.DeviceProvider)
                 "type": scrypted_sdk.ScryptedDeviceType.Builtin.value,
                 "nativeId": "reader",
                 "interfaces": [
-                    scrypted_sdk.ScryptedInterface.BufferConverter.value,
+                    scrypted_sdk.ScryptedInterface.MediaConverter.value,
                 ],
             }
         )

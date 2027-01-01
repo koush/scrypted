@@ -54,7 +54,6 @@ def parse_labels(names):
 
 class ONNXPlugin(
     PredictPlugin,
-    scrypted_sdk.BufferConverter,
     scrypted_sdk.Settings,
     scrypted_sdk.DeviceProvider,
 ):

@@ -2,7 +2,7 @@ import { AutoenableMixinProvider } from "@scrypted/common/src/autoenable-mixin-p
 import { AuthFetchCredentialState, authHttpFetch } from '@scrypted/common/src/http-auth-fetch';
 import { RefreshPromise, TimeoutError, createMapPromiseDebouncer, singletonPromise, timeoutPromise } from "@scrypted/common/src/promise-utils";
 import { SettingsMixinDeviceBase, SettingsMixinDeviceOptions } from "@scrypted/common/src/settings-mixin";
-import sdk, { BufferConverter, Camera, DeviceManifest, DeviceProvider, FFmpegInput, HttpRequest, HttpRequestHandler, HttpResponse, MediaObject, MediaObjectOptions, MixinProvider, RequestMediaStreamOptions, RequestPictureOptions, Resolution, ResponsePictureOptions, ScryptedDevice, ScryptedDeviceType, ScryptedInterface, ScryptedMimeTypes, Setting, SettingValue, Settings, Sleep, VideoCamera, WritableDeviceState } from "@scrypted/sdk";
+import sdk, { Camera, DeviceManifest, DeviceProvider, FFmpegInput, HttpRequest, HttpRequestHandler, HttpResponse, MediaConverter, MediaObject, MediaObjectOptions, MixinProvider, RequestMediaStreamOptions, RequestPictureOptions, Resolution, ResponsePictureOptions, ScryptedDevice, ScryptedDeviceType, ScryptedInterface, ScryptedMimeTypes, Setting, SettingValue, Settings, Sleep, VideoCamera, WritableDeviceState } from "@scrypted/sdk";
 import { checkUserId } from "@scrypted/sdk/acl";
 import { StorageSettings } from "@scrypted/sdk/storage-settings";
 import fs from 'fs';
@@ -677,7 +677,7 @@ class SnapshotMixin extends SettingsMixinDeviceBase<Camera> implements Camera, R
     }
 }
 
-export class SnapshotPlugin extends AutoenableMixinProvider implements MixinProvider, BufferConverter, Settings, DeviceProvider, HttpRequestHandler {
+export class SnapshotPlugin extends AutoenableMixinProvider implements MixinProvider, MediaConverter, Settings, DeviceProvider, HttpRequestHandler {
     storageSettings = new StorageSettings(this, {
         debugLogging: {
             title: 'Debug Logging',
@@ -691,15 +691,14 @@ export class SnapshotPlugin extends AutoenableMixinProvider implements MixinProv
     constructor(nativeId?: string) {
         super(nativeId);
 
-        this.fromMimeType = ScryptedMimeTypes.SchemePrefix + 'scrypted-media' + ';converter-weight=0';
-        this.toMimeType = ScryptedMimeTypes.LocalUrl;
+        this.converters = [[ScryptedMimeTypes.SchemePrefix + 'scrypted-media' + ';converter-weight=0', ScryptedMimeTypes.LocalUrl, false]];
 
         const manifest: DeviceManifest = {
             devices: [
                 {
                     name: 'Image Writer',
                     interfaces: [
-                        ScryptedInterface.BufferConverter,
+                        ScryptedInterface.MediaConverter,
                     ],
                     type: ScryptedDeviceType.Internal,
                     nativeId: ImageWriterNativeId,
@@ -707,7 +706,7 @@ export class SnapshotPlugin extends AutoenableMixinProvider implements MixinProv
                 {
                     name: 'Image Converter',
                     interfaces: [
-                        ScryptedInterface.BufferConverter,
+                        ScryptedInterface.MediaConverter,
                     ],
                     type: ScryptedDeviceType.Internal,
                     nativeId: ImageConverterNativeId,
@@ -720,7 +719,7 @@ export class SnapshotPlugin extends AutoenableMixinProvider implements MixinProv
                 {
                     name: 'Image Reader',
                     interfaces: [
-                        ScryptedInterface.BufferConverter,
+                        ScryptedInterface.MediaConverter,
                     ],
                     type: ScryptedDeviceType.Internal,
                     nativeId: ImageReaderNativeId,
@@ -764,7 +763,7 @@ export class SnapshotPlugin extends AutoenableMixinProvider implements MixinProv
         return Buffer.from(ret);
     }
 
-    async convert(data: any, fromMimeType: string, toMimeType: string, options?: MediaObjectOptions): Promise<any> {
+    async convertMedia(data: any, fromMimeType: string, toMimeType: string, options?: MediaObjectOptions): Promise<any> {
         const url = new URL(data.toString());
         const id = url.hostname;
         const path = url.pathname.split('/')[1];

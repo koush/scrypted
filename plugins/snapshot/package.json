@@ -1,6 +1,6 @@
 {
    "name": "@scrypted/snapshot",
-   "version": "0.2.70",
+   "version": "0.2.71",
    "description": "Snapshot Plugin for Scrypted",
    "scripts": {
       "scrypted-setup-project": "scrypted-setup-project",
@@ -29,7 +29,7 @@
       "interfaces": [
          "Settings",
          "MixinProvider",
-         "BufferConverter",
+         "MediaConverter",
          "DeviceProvider",
          "HttpRequestHandler"
       ]

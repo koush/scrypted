@@ -1,5 +1,5 @@
 import fs from 'fs';
-import sdk, { BufferConverter, Image, ImageOptions, MediaObject, MediaObjectOptions, ScryptedDeviceBase, ScryptedMimeTypes } from "@scrypted/sdk";
+import sdk, { Image, ImageOptions, MediaConverter, MediaObject, MediaObjectOptions, ScryptedDeviceBase, ScryptedMimeTypes } from "@scrypted/sdk";
 import type sharp from 'sharp';
 import type { KernelEnum } from "sharp";
 
@@ -153,15 +153,14 @@ export async function loadVipsImage(data: Buffer | string, sourceId: string) {
     return vipsImage;
 }
 
-export class ImageReader extends ScryptedDeviceBase implements BufferConverter {
+export class ImageReader extends ScryptedDeviceBase implements MediaConverter {
     constructor(nativeId: string) {
         super(nativeId);
 
-        this.fromMimeType = 'image/*';
-        this.toMimeType = ScryptedMimeTypes.Image;
+        this.converters = [['image/*', ScryptedMimeTypes.Image, false]];
     }
 
-    async convert(data: Buffer, fromMimeType: string, toMimeType: string, options?: MediaObjectOptions): Promise<Image> {
+    async convertMedia(data: Buffer, fromMimeType: string, toMimeType: string, options?: MediaObjectOptions): Promise<Image> {
         const vipsImage = await loadVipsImage(data, options?.sourceId);
         return createVipsMediaObject(vipsImage);
     }
