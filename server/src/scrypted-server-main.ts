@@ -682,7 +682,7 @@ async function start(mainFilename: string, options?: {
         if (hasLogin) {
             const user = await db.tryGet(ScryptedUser, username);
             if (!user) {
-                res.send({
+                res.status(401).send({
                     error: 'User does not exist.',
                     hasLogin,
                 })
@@ -694,7 +694,7 @@ async function start(mainFilename: string, options?: {
             hash.update(salted);
             const sha = hash.digest().toString('hex');
             if (!timingSafeStringEqual(user.passwordHash, sha) && !timingSafeStringEqual(user.token, password)) {
-                res.send({
+                res.status(401).send({
                     error: 'Incorrect password.',
                     hasLogin,
                 })
@@ -727,7 +727,7 @@ async function start(mainFilename: string, options?: {
         }
 
         if (!username || !password) {
-            res.send({
+            res.status(401).send({
                 error: 'Username and password must not be empty.',
                 hasLogin,
             });
