@@ -56,6 +56,12 @@ function formatHttpsUrl(host: string, port: number) {
     return `https://${host}${Number(port) === 443 ? '' : `:${port}`}`;
 }
 
+function formatHttpsHost(host: string, port: number) {
+    if (net.isIP(host) === 6)
+        host = `[${host}]`;
+    return formatHttpsUrl(host, port);
+}
+
 function renderAddressLinks(addresses: string[]) {
     return addresses
         .map(address => `<div style="margin-bottom: 8px;"><a href="${address}" target="_blank">${address}</a></div>`)
@@ -941,44 +947,77 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
             || info.domains.find((domain: string) => !domain.startsWith('*.'));
     }
 
+    private getInferredDirectHost() {
+        const { forwardingMode, upnpPort, externalIp, lastPersistedIp } = this.storageSettings.values;
+        if (forwardingMode !== 'UPNP' && forwardingMode !== 'Router Forward')
+            return;
+        if (!upnpPort)
+            return;
+        const ip = externalIp || (typeof lastPersistedIp === 'string' && net.isIP(lastPersistedIp) ? lastPersistedIp : undefined);
+        if (!ip)
+            return;
+        const label = encodeIpLabel(ip);
+        if (!label)
+            return;
+        return {
+            ip,
+            label,
+            port: upnpPort,
+        };
+    }
+
     getDirectAddresses() {
         const domain = this.getWildcardCertificateDomain();
         if (!domain)
             return [];
-        const { forwardingMode, upnpPort, externalIp, lastPersistedIp } = this.storageSettings.values;
-        if (forwardingMode !== 'UPNP' && forwardingMode !== 'Router Forward')
+        const inferred = this.getInferredDirectHost();
+        if (!inferred)
             return [];
-        if (!upnpPort)
-            return [];
-        const ip = externalIp || (typeof lastPersistedIp === 'string' && net.isIP(lastPersistedIp) ? lastPersistedIp : undefined);
-        if (!ip)
-            return [];
-        const label = encodeIpLabel(ip);
-        if (!label)
-            return [];
-        return [formatHttpsUrl(`${label}.${domain}`, upnpPort)];
+        return [formatHttpsUrl(`${inferred.label}.${domain}`, inferred.port)];
     }
 
-    getWildcardDirectAddress(directAddress?: string) {
-        const inferred = this.getDirectAddresses()[0];
-        if (inferred)
-            return inferred;
-        if (!directAddress)
-            return;
+    private getWildcardDirectAddress(directAddress: string) {
         const domain = this.getWildcardCertificateDomain();
         if (!domain)
-            return directAddress;
+            return;
         try {
             const url = new URL(directAddress);
             const label = encodeIpLabel(url.hostname.replace(/^\[|\]$/g, ''));
             if (!label)
-                return directAddress;
+                return;
             const port = url.port ? `:${url.port}` : '';
             return `https://${label}.${domain}${port}`;
         }
         catch (e) {
-            return directAddress;
         }
+    }
+
+    getDirectAddressHeader(directAddress?: string) {
+        const addresses = new Set<string>();
+        const rawAddresses = (directAddress || '')
+            .split(',')
+            .map(address => address.trim())
+            .filter(Boolean);
+
+        if (rawAddresses.length) {
+            for (const raw of rawAddresses) {
+                const wildcard = this.getWildcardDirectAddress(raw);
+                if (wildcard)
+                    addresses.add(wildcard);
+                addresses.add(raw);
+            }
+        }
+        else {
+            const domain = this.getWildcardCertificateDomain();
+            const inferred = this.getInferredDirectHost();
+            if (domain && inferred) {
+                addresses.add(formatHttpsUrl(`${inferred.label}.${domain}`, inferred.port));
+                addresses.add(formatHttpsHost(inferred.ip, inferred.port));
+            }
+        }
+
+        if (addresses.size)
+            return [...addresses].join(', ');
     }
 
     getLocalDirectLocalAddresses() {
@@ -1239,7 +1278,7 @@ class ScryptedCloud extends ScryptedDeviceBase implements OauthClient, Settings,
                 domain = `https://${this.storageSettings.values.hostname}`;
             res.headers['X-Scrypted-Cloud-Address'] = domain;
             if ((req.method === 'GET' || req.method === 'POST') && new URL(req.url || '/', 'https://localhost').pathname === '/login' && res.statusCode === 200) {
-                res.headers['X-Scrypted-Direct-Address'] = this.getWildcardDirectAddress(req.headers['x-scrypted-direct-address'] as string);
+                res.headers['X-Scrypted-Direct-Address'] = this.getDirectAddressHeader(req.headers['x-scrypted-direct-address'] as string);
                 res.headers['X-Scrypted-Server-Id'] = this.storageSettings.values.serverId;
                 const localAddress = this.getLocalDirectLocalAddress();
                 if (localAddress)
