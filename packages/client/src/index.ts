@@ -363,6 +363,8 @@ export async function connectScryptedClient(options: ScryptedClientOptions): Pro
     // So the default is not to connect to IP addresses on Chrome, but do so on other browsers.
     const isChrome = globalThis.navigator?.userAgent.includes('Chrome');
     const isNotChromeOrIsInstalledApp = !isChrome || isInstalledApp();
+    const allowLocalIp = isNotChromeOrIsInstalledApp || options.local;
+    const allowDirectIp = allowLocalIp || options.direct;
     let tryAlternateAddresses = false;
 
     if (username && password) {
@@ -385,18 +387,20 @@ export async function connectScryptedClient(options: ScryptedClientOptions): Pro
     else {
         const urlsToCheck = new Set<string>();
         if (options?.previousLoginResult?.token) {
-            const hasPreviousDirectLocalAddresses = !!options.previousLoginResult.directLocalAddresses?.length;
             for (const u of [
-                ...(hasPreviousDirectLocalAddresses ? [] : options.previousLoginResult.localAddresses || []),
-                ...(options.previousLoginResult.directAddresses || []),
+                ...(options.previousLoginResult.localAddresses || []),
+                ...(options.previousLoginResult.directLocalAddresses || []),
             ]) {
-                if (u && (isNotChromeOrIsInstalledApp || options.direct))
+                if (u && (allowLocalIp || !isUrlHostIpAddress(u)))
+                    urlsToCheck.add(u);
+            }
+            for (const u of options.previousLoginResult.directAddresses || []) {
+                if (u && (allowDirectIp || !isUrlHostIpAddress(u)))
                     urlsToCheck.add(u);
             }
             for (const u of [
-                ...options?.previousLoginResult?.directLocalAddresses || [],
-                ...options?.previousLoginResult?.externalAddresses || [],
-                options?.previousLoginResult?.cloudAddress,
+                ...(options.previousLoginResult.externalAddresses || []),
+                options.previousLoginResult.cloudAddress,
             ]) {
                 if (u)
                     urlsToCheck.add(u);
@@ -478,28 +482,25 @@ export async function connectScryptedClient(options: ScryptedClientOptions): Pro
     const explicitBaseUrl = baseUrl || `${globalThis.location.protocol}//${globalThis.location.host}`;
 
     const addresses: string[] = [];
-    const localAddressDefault = isNotChromeOrIsInstalledApp;
 
     tryAlternateAddresses ||= scryptedCloud;
 
-    const hasDirectLocalAddresses = !!directLocalAddresses?.length;
-    if (!hasDirectLocalAddresses && (((tryAlternateAddresses && options.local === undefined && localAddressDefault) || options.local) && localAddresses)) {
-        addresses.push(...localAddresses);
-    }
-
-    if (((tryAlternateAddresses && options.local === undefined) || options.local) && directLocalAddresses) {
-        addresses.push(...directLocalAddresses);
-    }
-
-    const tryDirectAddresses = options.direct === true || (tryAlternateAddresses && options.direct === undefined);
-    if (tryDirectAddresses) {
-        for (const address of directAddresses) {
-            if (options.direct || isNotChromeOrIsInstalledApp || !isUrlHostIpAddress(address))
+    if ((tryAlternateAddresses || options.local) && options.local !== false) {
+        for (const address of [
+            ...(localAddresses || []),
+            ...(directLocalAddresses || []),
+        ]) {
+            if (allowLocalIp || !isUrlHostIpAddress(address))
                 addresses.push(address);
         }
     }
 
     if ((tryAlternateAddresses && options.direct === undefined) || options.direct) {
+        for (const address of directAddresses || []) {
+            if (allowDirectIp || !isUrlHostIpAddress(address))
+                addresses.push(address);
+        }
+
         if (cloudAddress)
             addresses.push(cloudAddress);
         for (const externalAddress of externalAddresses || []) {
