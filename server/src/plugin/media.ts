@@ -22,6 +22,18 @@ function mimeMatches(target: MimeType, candidate: MimeType) {
     return typeMatches(target.type, candidate.type) && typeMatches(target.subtype, candidate.subtype);
 }
 
+function isWildcard(mime: MimeType): boolean {
+    return mime.type === '*' || mime.subtype === '*';
+}
+
+function resolveMimeType(valueMime: MimeType, declaredMime: MimeType): MimeType {
+    // fill wildcard parts of the claimed type from the converter's declared input type,
+    // so an untrusted wildcard claim is checked as the concrete type it matched.
+    const type = valueMime.type === '*' ? declaredMime.type : valueMime.type;
+    const subtype = valueMime.subtype === '*' ? declaredMime.subtype : valueMime.subtype;
+    return new MimeType(`${type}/${subtype}`);
+}
+
 type IdBufferConverter = BufferConverter & {
     id: string;
     name: string;
@@ -354,6 +366,9 @@ export abstract class MediaManagerBase implements MediaManager {
         if (mimeType === ScryptedMimeTypes.MediaObject)
             return data;
 
+        if (isWildcard(new MimeType(mimeType)))
+            throw new Error(`Wildcard mimeType is not allowed on media objects: ${mimeType}`);
+
         if (data.constructor?.name === Object.name)
             data = Buffer.from(JSON.stringify(data));
 
@@ -528,6 +543,13 @@ export abstract class MediaManagerBase implements MediaManager {
 
                 const node = dryRun.shift()!;
                 const converter = converterMap.get(node)!;
+                const converterFromMimeType = new MimeType(converter.fromMimeType!);
+
+                valueMime = resolveMimeType(valueMime, converterFromMimeType);
+
+                if (untrusted && (MediaManagerBase.#untrustedTypes.has(valueMime.essence) || MediaManagerBase.#untrustedTypes.has(converterFromMimeType.essence))) {
+                    throw untrusted;
+                }
 
                 if (converter.requireTrusted && untrusted) {
                     throw untrusted;
