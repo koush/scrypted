@@ -54,6 +54,31 @@ export async function getDeviceInfo(host: string, username: string, password: st
     return getDeviceInfoInternal(host, parameters.parameters, protocol);
 }
 
+async function answersApi(protocol: ReolinkProtocol, host: string) {
+    try {
+        // no credentials: a camera answers with a JSON "please login first" error
+        const response = await httpFetch({
+            url: `${protocol}://${host}/api.cgi?cmd=GetDevInfo`,
+            responseType: 'json',
+            rejectUnauthorized: false,
+            timeout: 10000,
+        });
+        return Array.isArray(response.body);
+    }
+    catch (e) {
+        return false;
+    }
+}
+
+/** Prefer HTTPS, and use HTTP only if that is all the camera answers. Undefined if it answers neither, e.g. offline. */
+export async function detectProtocol(ip: string, httpPort?: string): Promise<ReolinkProtocol | undefined> {
+    // a stored port that is only the other scheme's default is not an override
+    if (await answersApi('https', `${ip}:${httpPort && httpPort !== '80' ? httpPort : 443}`))
+        return 'https';
+    if (await answersApi('http', `${ip}:${httpPort && httpPort !== '443' ? httpPort : 80}`))
+        return 'http';
+}
+
 interface LoginResult {
     parameters: Record<string, string>;
     leaseTimeSeconds: number;
