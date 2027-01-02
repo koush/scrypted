@@ -1,7 +1,7 @@
 import { automaticallyConfigureSettings, checkPluginNeedsAutoConfigure } from "@scrypted/common/src/autoconfigure-codecs";
 import { ffmpegLogInitialOutput } from '@scrypted/common/src/media-helpers';
 import { readLength } from "@scrypted/common/src/read-stream";
-import sdk, { Camera, DeviceCreatorSettings, DeviceInformation, FFmpegInput, Intercom, Lock, MediaObject, MediaStreamOptions, ObjectDetectionTypes, ObjectDetector, ObjectsDetected, Reboot, RequestPictureOptions, RequestRecordingStreamOptions, ResponseMediaStreamOptions, ScryptedDeviceType, ScryptedInterface, ScryptedMimeTypes, ScryptedNativeId, Setting, VideoCameraConfiguration, VideoRecorder, VideoTextOverlay, VideoTextOverlays } from "@scrypted/sdk";
+import sdk, { Camera, DeviceCreatorSettings, DeviceInformation, FFmpegInput, Intercom, Lock, MediaObject, MediaStreamOptions, ObjectDetectionTypes, ObjectDetector, ObjectsDetected, Reboot, RequestPictureOptions, RequestRecordingStreamOptions, ResponseMediaStreamOptions, ScryptedDeviceType, ScryptedInterface, ScryptedMimeTypes, ScryptedNativeId, Setting, SettingValue, VideoCameraConfiguration, VideoRecorder, VideoTextOverlay, VideoTextOverlays } from "@scrypted/sdk";
 import child_process, { ChildProcess } from 'child_process';
 import { PassThrough, Readable, Stream } from "stream";
 import { OnvifIntercom } from "../../onvif/src/onvif-intercom";
@@ -13,6 +13,20 @@ const { mediaManager } = sdk;
 
 const AMCREST_DOORBELL_TYPE = 'Amcrest Doorbell';
 const DAHUA_DOORBELL_TYPE = 'Dahua Doorbell';
+
+const MOTION_EVENT_VIDEO_MOTION = 'Video Motion';
+const MOTION_EVENT_SMART_HUMAN = 'Smart Motion (Human)';
+const MOTION_EVENT_SMART_VEHICLE = 'Smart Motion (Vehicle)';
+const MOTION_EVENT_IVS_TRIPWIRE = 'IVS Tripwire';
+const MOTION_EVENT_IVS_INTRUSION = 'IVS Intrusion';
+
+const ALL_MOTION_EVENTS = [
+    MOTION_EVENT_VIDEO_MOTION,
+    MOTION_EVENT_SMART_HUMAN,
+    MOTION_EVENT_SMART_VEHICLE,
+    MOTION_EVENT_IVS_TRIPWIRE,
+    MOTION_EVENT_IVS_INTRUSION,
+];
 
 const rtspChannelSetting: Setting = {
     subgroup: 'Advanced',
@@ -208,6 +222,20 @@ class AmcrestCamera extends RtspSmartCamera implements VideoCameraConfiguration,
         return this.client;
     }
 
+    getEnabledMotionEvents(): string[] {
+        const raw = this.storage.getItem('motionEvents');
+        if (!raw)
+            return ALL_MOTION_EVENTS;
+        try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed))
+                return parsed;
+        }
+        catch (e) {
+        }
+        return ALL_MOTION_EVENTS;
+    }
+
     async listenEvents() {
         let motionTimeout: NodeJS.Timeout;
 
@@ -234,19 +262,22 @@ class AmcrestCamera extends RtspSmartCamera implements VideoCameraConfiguration,
                 if (idx.toString() !== channelNumber)
                     return;
             }
-            if (event === AmcrestEvent.MotionStart
-                || event === AmcrestEvent.SmartMotionHuman
-                || event === AmcrestEvent.SmartMotionVehicle
-                || event === AmcrestEvent.CrossLineDetection
-                || event === AmcrestEvent.CrossRegionDetection) {
+            const enabledMotionEvents = this.getEnabledMotionEvents();
+            if ((event === AmcrestEvent.MotionStart && enabledMotionEvents.includes(MOTION_EVENT_VIDEO_MOTION))
+                || (event === AmcrestEvent.SmartMotionHuman && enabledMotionEvents.includes(MOTION_EVENT_SMART_HUMAN))
+                || (event === AmcrestEvent.SmartMotionVehicle && enabledMotionEvents.includes(MOTION_EVENT_SMART_VEHICLE))
+                || (event === AmcrestEvent.CrossLineDetection && enabledMotionEvents.includes(MOTION_EVENT_IVS_TRIPWIRE))
+                || (event === AmcrestEvent.CrossRegionDetection && enabledMotionEvents.includes(MOTION_EVENT_IVS_INTRUSION))) {
                 this.motionDetected = true;
                 resetMotionTimeout();
             }
             else if (event === AmcrestEvent.MotionInfo) {
                 // this seems to be a motion pulse
-                if (!this.motionDetected)
-                    this.motionDetected = true;
-                resetMotionTimeout();
+                if (enabledMotionEvents.includes(MOTION_EVENT_VIDEO_MOTION)) {
+                    if (!this.motionDetected)
+                        this.motionDetected = true;
+                    resetMotionTimeout();
+                }
             }
             else if (event === AmcrestEvent.MotionStop) {
                 // use resetMotionTimeout
@@ -410,6 +441,15 @@ class AmcrestCamera extends RtspSmartCamera implements VideoCameraConfiguration,
                 description: 'Amcrest cameras may support both Amcrest and ONVIF two way audio protocols. ONVIF generally performs better when supported.',
                 choices,
             },
+            {
+                subgroup: 'Advanced',
+                title: 'Motion Detection Events',
+                key: 'motionEvents',
+                description: 'Select which camera events trigger Scrypted motion detection. Useful when keeping pixel Video Motion enabled on the camera for SD/FTP recording while only triggering Scrypted motion on Smart Motion or IVS events.',
+                choices: ALL_MOTION_EVENTS,
+                multiple: true,
+                value: this.getEnabledMotionEvents(),
+            },
             // sdcard write causes jitter.
             // {
             //     title: 'Continuous Recording',
@@ -531,7 +571,14 @@ class AmcrestCamera extends RtspSmartCamera implements VideoCameraConfiguration,
         this.provider.updateDevice(this.nativeId, this.name, interfaces, type);
     }
 
-    async putSetting(key: string, value: string) {
+    async putSetting(key: string, value: SettingValue) {
+        if (key === 'motionEvents') {
+            const events = Array.isArray(value) ? value.map(String) : (value ? [String(value)] : []);
+            this.storage.setItem('motionEvents', JSON.stringify(events));
+            this.onDeviceEvent(ScryptedInterface.Settings, undefined);
+            return;
+        }
+
         if (key === automaticallyConfigureSettings.key) {
             const client = this.getClient();
             autoconfigureSettings(client, parseInt(this.getRtspChannel()) || 1)
