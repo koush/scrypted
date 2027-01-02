@@ -334,8 +334,9 @@ async function start(mainFilename: string, options?: {
 
             res.locals.username = username;
             res.locals.aclId = aclId;
-            // A valid bearer or query token is not cookie authenticated.
-            res.locals.cookieAuth = !tokenIdentity;
+            // The signed cookie supplies the identity, so the request is cookie
+            // authenticated even when a valid bearer or query token is also present.
+            res.locals.cookieAuth = true;
         }
         else if (tokenIdentity) {
             res.locals.username = tokenIdentity.username;
