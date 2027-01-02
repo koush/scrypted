@@ -161,6 +161,8 @@ export class ImageReader extends ScryptedDeviceBase implements MediaConverter {
     }
 
     async convertMedia(data: Buffer, fromMimeType: string, toMimeType: string, options?: MediaObjectOptions): Promise<Image> {
+        if (!Buffer.isBuffer(data))
+            throw new Error('ImageReader requires a Buffer.');
         const vipsImage = await loadVipsImage(data, options?.sourceId);
         return createVipsMediaObject(vipsImage);
     }
