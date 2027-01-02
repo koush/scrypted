@@ -22,6 +22,9 @@ export class SFrameRtpPacketizer {
             const descriptor = (offset === 0 ? 0x80 : 0) | (end ? 0x40 : 0);
             const output = packet.clone() as T;
             output.header.padding = false;
+            // The source's header extensions and CSRCs were negotiated with the camera, not
+            // with this peer. HomeKit does not show video if they are forwarded.
+            Object.assign(output.header, { extension: false, extensions: [], csrc: [], csrcLength: 0 });
             output.header.sequenceNumber = this.sequenceNumber;
             this.sequenceNumber = (this.sequenceNumber + 1) & 0xffff;
             output.header.marker = packet.header.marker && end;
