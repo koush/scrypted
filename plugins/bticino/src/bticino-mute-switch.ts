@@ -1,7 +1,7 @@
-import { ScryptedDeviceBase, HttpRequest, HttpResponse, HttpRequestHandler, OnOff } from "@scrypted/sdk";
+import { ScryptedDeviceBase, OnOff } from "@scrypted/sdk";
 import { BticinoSipCamera } from "./bticino-camera";
 
-export class BticinoMuteSwitch extends ScryptedDeviceBase implements OnOff, HttpRequestHandler {
+export class BticinoMuteSwitch extends ScryptedDeviceBase implements OnOff {
     private timeout : NodeJS.Timeout
 
     constructor(private camera: BticinoSipCamera) {
@@ -32,33 +32,5 @@ export class BticinoMuteSwitch extends ScryptedDeviceBase implements OnOff, Http
         if( this.timeout ) {
             clearTimeout(this.timeout)
         }
-    }
-
-    public async onRequest(request: HttpRequest, response: HttpResponse): Promise<void> {
-        if (request.url.endsWith('/disabled')) {
-            this.on = false
-            response.send('Success', {
-                code: 200,
-            });
-        } else if( request.url.endsWith('/enabled') ) {
-            this.on = true
-            response.send('Success', {
-                code: 200,
-            });
-        } else if( request.url.endsWith('/enable') ) {
-            this.turnOn()
-            response.send('Success', {
-                code: 200,
-            });
-        } else if( request.url.endsWith('/disable') ) {
-            this.turnOff()
-            response.send('Success', {
-                code: 200,
-            });                        
-        } else {
-            response.send('Unsupported operation', {
-                code: 400,
-            });
-        }    
     }
 }

@@ -72,7 +72,7 @@ export class BticinoSipPlugin extends ScryptedDeviceBase implements DeviceProvid
                 nativeId: nativeId + '-aswm-switch',
                 name: name + ' Voicemail',
                 type: ScryptedDeviceType.Switch,
-                interfaces: [ScryptedInterface.OnOff, ScryptedInterface.HttpRequestHandler],
+                interfaces: [ScryptedInterface.OnOff],
             }           
             
             const muteSwitchDevice: Device = {
@@ -81,7 +81,7 @@ export class BticinoSipPlugin extends ScryptedDeviceBase implements DeviceProvid
                 nativeId: nativeId + '-mute-switch',
                 name: name + ' Muted',
                 type: ScryptedDeviceType.Switch,
-                interfaces: [ScryptedInterface.OnOff, ScryptedInterface.HttpRequestHandler],
+                interfaces: [ScryptedInterface.OnOff],
             }
             const devices = setupData["model"] === 'c100x' ? [lockDevice, muteSwitchDevice] : [lockDevice, aswmSwitchDevice, muteSwitchDevice]
     

@@ -1,5 +1,6 @@
 import sdk, { ScryptedDeviceBase, Lock, LockState, HttpRequest, HttpResponse, HttpRequestHandler } from "@scrypted/sdk";
 import { BticinoSipCamera } from "./bticino-camera";
+import { getWebhookCallback } from "./webhook";
 
 export class BticinoSipLock extends ScryptedDeviceBase implements Lock, HttpRequestHandler {
     private timeout : NodeJS.Timeout
@@ -27,26 +28,21 @@ export class BticinoSipLock extends ScryptedDeviceBase implements Lock, HttpRequ
     }
 
     public async onRequest(request: HttpRequest, response: HttpResponse): Promise<void> {
-        if (request.url.endsWith('/unlocked')) {
+        const callback = getWebhookCallback(request, this.camera.lockWebhookSecret);
+        if (callback === 'unlocked') {
             this.lockState = LockState.Unlocked
             response.send('Success', {
                 code: 200,
             });
-        } else if( request.url.endsWith('/locked') ) {
+        } else if( callback === 'locked' ) {
             this.lockState = LockState.Locked
             response.send('Success', {
                 code: 200,
             });
-        } else if( request.url.endsWith('/lock') ) {
-            this.lock();
-            response.send('Success', {
-                code: 200,
+        } else if (!callback) {
+            response.send('Unauthorized', {
+                code: 401,
             });
-        } else if( request.url.endsWith('/unlock') ) {
-            this.unlock();
-            response.send('Success', {
-                code: 200,
-            });                        
         } else {
             response.send('Unsupported operation', {
                 code: 400,

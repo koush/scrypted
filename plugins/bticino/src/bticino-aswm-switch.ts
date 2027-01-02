@@ -1,8 +1,8 @@
-import { ScryptedDeviceBase, HttpRequest, HttpResponse, HttpRequestHandler, OnOff } from "@scrypted/sdk";
+import { ScryptedDeviceBase, OnOff } from "@scrypted/sdk";
 import { BticinoSipCamera } from "./bticino-camera";
 import { VoicemailHandler } from "./bticino-voicemailHandler";
 
-export class BticinoAswmSwitch extends ScryptedDeviceBase implements OnOff, HttpRequestHandler {
+export class BticinoAswmSwitch extends ScryptedDeviceBase implements OnOff {
     private timeout : NodeJS.Timeout
     private voicemailHandler : VoicemailHandler
 
@@ -33,33 +33,5 @@ export class BticinoAswmSwitch extends ScryptedDeviceBase implements OnOff, Http
             clearTimeout(this.timeout)
         }
         this.voicemailHandler?.cancelTimer()
-    }
-
-    public async onRequest(request: HttpRequest, response: HttpResponse): Promise<void> {
-        if (request.url.endsWith('/disabled')) {
-            this.on = false
-            response.send('Success', {
-                code: 200,
-            });
-        } else if( request.url.endsWith('/enabled') ) {
-            this.on = true
-            response.send('Success', {
-                code: 200,
-            });
-        } else if( request.url.endsWith('/enable') ) {
-            this.turnOn()
-            response.send('Success', {
-                code: 200,
-            });
-        } else if( request.url.endsWith('/disable') ) {
-            this.turnOff()
-            response.send('Success', {
-                code: 200,
-            });                        
-        } else {
-            response.send('Unsupported operation', {
-                code: 400,
-            });
-        }    
     }
 }

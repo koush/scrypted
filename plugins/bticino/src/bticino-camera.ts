@@ -27,6 +27,7 @@ import { get } from 'http'
 import { ControllerApi } from './c300x-controller-api';
 import { BticinoAswmSwitch } from './bticino-aswm-switch';
 import { BticinoMuteSwitch } from './bticino-mute-switch';
+import { getWebhookCallback, getWebhookSecret } from './webhook';
 
 const { mediaManager } = sdk;
 const BTICINO_CLIPS = path.join(process.env.SCRYPTED_PLUGIN_VOLUME, 'bticino-clips');
@@ -368,7 +369,7 @@ export class BticinoSipCamera extends ScryptedDeviceBase implements MotionSensor
 
         let rebroadcastEnabled = this.interfaces?.includes( "mixin:@scrypted/prebuffer-mixin")
 
-        const { clientPromise: playbackPromise, port: playbackPort } = await listenZeroSingleClient()
+        const { clientPromise: playbackPromise, port: playbackPort } = await listenZeroSingleClient('127.0.0.1')
 
         const playbackUrl = `rtsp://127.0.0.1:${playbackPort}`
 
@@ -638,7 +639,8 @@ export class BticinoSipCamera extends ScryptedDeviceBase implements MotionSensor
     }    
 
     public async onRequest(request: HttpRequest, response: HttpResponse): Promise<void> {
-        if (request.url.endsWith('/pressed')) {
+        const callback = getWebhookCallback(request, this.webhookSecret);
+        if (callback === 'pressed') {
             this.binaryState = true
             setTimeout( () => {
                 // Assumption that flexisip only holds this call active for 20 seconds ... might be revised
@@ -647,6 +649,10 @@ export class BticinoSipCamera extends ScryptedDeviceBase implements MotionSensor
             response.send('Success', {
                 code: 200,
             });
+        } else if (!callback) {
+            response.send('Unauthorized', {
+                code: 401,
+            });
         } else {
             response.send('Unsupported operation', {
                 code: 400,
@@ -654,17 +660,25 @@ export class BticinoSipCamera extends ScryptedDeviceBase implements MotionSensor
         }
     }        
 
+    get webhookSecret(): string {
+        return getWebhookSecret(this.storage, 'webhookSecret');
+    }
+
+    get lockWebhookSecret(): string {
+        return getWebhookSecret(this.storage, 'lockWebhookSecret');
+    }
+
     private async doorbellWebhookEndpoint(): Promise<string> {
         let webhookUrl = await sdk.endpointManager.getLocalEndpoint( this.nativeId, { insecure: false, public: true });
         let endpoints = ["/pressed"]
-        this.console.log( webhookUrl + " , endpoints: " + endpoints.join(' - ') )
-        return `${webhookUrl}`;
+        this.console.log( webhookUrl + "<webhookSecret>/ , endpoints: " + endpoints.join(' - ') )
+        return `${webhookUrl}${this.webhookSecret}/`;
     }
 
     private async doorbellLockWebhookEndpoint(): Promise<string> {
         let webhookUrl = await sdk.endpointManager.getLocalEndpoint(this.nativeId + '-lock', { insecure: false, public: true });
-        let endpoints = ["/lock", "/unlock", "/unlocked", "/locked"]
-        this.console.log( webhookUrl + " -> endpoints: " + endpoints.join(' - ') )
-        return `${webhookUrl}`;
+        let endpoints = ["/unlocked", "/locked"]
+        this.console.log( webhookUrl + "<webhookSecret>/ -> endpoints: " + endpoints.join(' - ') )
+        return `${webhookUrl}${this.lockWebhookSecret}/`;
     }  
 }
