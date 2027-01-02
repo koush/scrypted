@@ -4,6 +4,7 @@ import { StorageSettings } from "@scrypted/sdk/storage-settings";
 import fs from 'fs';
 import packageJson from "../package.json";
 import { getScryptedServerAddresses } from "./address-override";
+import { getAvailablePort } from './available-port';
 import { maybeAddBatteryService } from './battery';
 import { CameraMixin, canCameraMixin } from './camera-mixin';
 import { SnapshotThrottle, supportedTypes } from './common';
@@ -296,7 +297,8 @@ export class HomeKitPlugin extends ScryptedDeviceBase implements MixinProvider, 
                             published = true;
                             mixinConsole.log('Device is in accessory mode and is online. HomeKit services are being published.');
 
-                            await this.publishAccessory(accessory, storageSettings.values.mac, storageSettings.values.pincode, standaloneCategory, storageSettings.values.portOverride, storageSettings.values.addIdentifyingMaterial);
+                            const port = await getAvailablePort(storageSettings.values.portOverride, mixinConsole);
+                            await this.publishAccessory(accessory, storageSettings.values.mac, storageSettings.values.pincode, standaloneCategory, port, storageSettings.values.addIdentifyingMaterial);
                             if (!hasPublished) {
                                 hasPublished = true;
                                 storageSettings.values.qrCode = new QRCode(accessory.setupURI()).svg();
@@ -380,7 +382,7 @@ export class HomeKitPlugin extends ScryptedDeviceBase implements MixinProvider, 
 
         const publishInfo: PublishInfo = {
             username,
-            port: this.storageSettings.values.portOverride,
+            port: await getAvailablePort(this.storageSettings.values.portOverride, this.console),
             pincode: this.storageSettings.values.pincode,
             category: Categories.BRIDGE,
             addIdentifyingMaterial: true,
